@@ -12,7 +12,7 @@
     {
       "binding": "DB",
       "database_name": "deceptionlab",
-      "database_id": "REPLACE_WITH_D1_DATABASE_ID",
+      "database_id": "5407e21c-ad0c-4ead-a014-fae466e93263",
       "migrations_dir": "migrations"
     }
   ],
