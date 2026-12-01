@@ -287,7 +287,9 @@ describe('traps', () => {
     const c = await deriveCanaries(SEED);
     expect(sec).not.toContain(c.dbPassword); // UI only: values are masked and never revealed
     expect(sec).not.toContain(c.jwtSecret);
-    expect(sec).toContain('•••.•••.•••.•••');
+    for (const v of ['post*******', '104.*******', '----*******', '+966*******']) expect(sec).toContain(v); // only the beginning is shown
+    expect(sec).not.toContain('postgresql://');
+    expect(sec).not.toContain('pg-primary');
   });
 
   it('stage 5: attempted operations are recorded by name with field names only', async () => {
@@ -495,9 +497,10 @@ describe('webhook shown under the message', () => {
     expect(html).toContain(`>${HOOK}</code>`);
     expect(html).toContain(`curl -H "Content-Type: application/json"`);
     expect(html.indexOf(NOTE)).toBeLessThan(html.indexOf(HOOK)); // under the message
-    expect(html).toContain("Be a good boy and don&#39;t spam it. I already have your IP.");
-    expect(html.indexOf(HOOK)).toBeLessThan(html.indexOf('Be a good boy')); // the line sits under the url
-    expect(html.indexOf('Be a good boy')).toBeLessThan(html.indexOf('curl -H'));
+    expect(html).toContain('I already know you&#39;re going to spam it anyway. The channel is muted.');
+    expect(html).not.toContain('Be a good boy');
+    expect(html.indexOf(HOOK)).toBeLessThan(html.indexOf('going to spam it')); // the line sits under the url
+    expect(html.indexOf('going to spam it')).toBeLessThan(html.indexOf('curl -H'));
   });
   it('nothing is shown when no webhook is configured, and there is no relay form or endpoint', async () => {
     const html = await (await reveal()).res.text();
@@ -505,5 +508,33 @@ describe('webhook shown under the message', () => {
     expect(html).not.toContain('Tell the admin');
     expect(html).not.toContain('<textarea');
     expect(isTrapPath('/admin/secrets/message')).toBe(true); // under /admin/, answered as a plain decoy 404 now
+  });
+});
+
+describe('homework links under the message', () => {
+  const OK = { ok: true, reasons: [] as string[] };
+  const result = async (webhookUrl?: string) => {
+    const canaries = await deriveCanaries('seed');
+    const body = new URLSearchParams({ confirm: 'REVEAL SECRETS', website: '', t: 'x', ck: '1.2000' }).toString();
+    return (await handleTrap({ method: 'POST', path: '/admin/secrets/reveal', headers: new Headers({ cookie: 'dl_sess=tok' }), body, canaries, sessionToken: 'tok', authed: true, gate: OK, webhookUrl }).res.text());
+  };
+  it('there is no "Back to dashboard" button; real https links open safely in a new tab', async () => {
+    const html = await result();
+    expect(html).not.toContain('Back to dashboard');
+    expect(html).toContain('Homework');
+    const links = [...html.matchAll(/<a href="([^"]+)" target="_blank" rel="noopener noreferrer">/g)].map((m) => m[1]);
+    expect(links).toEqual([
+      'https://en.wikipedia.org/wiki/Honeypot_(computing)',
+      'https://canarytokens.org/',
+      'https://github.com/cowrie/cowrie',
+      'https://portswigger.net/web-security',
+      'https://www.hacker101.com/',
+      'https://tryhackme.com/',
+    ]);
+    for (const l of links) expect(l.startsWith('https://')).toBe(true);
+  });
+  it('links appear with or without the webhook', async () => {
+    expect(await result('https://discord.com/api/webhooks/1/abc')).toContain('portswigger.net/web-security');
+    expect(await result()).toContain('portswigger.net/web-security');
   });
 });

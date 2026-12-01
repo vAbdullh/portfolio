@@ -43,7 +43,6 @@ const NAV = `<nav>${PAGE_NAMES.map((n) => `<a href="/admin/${n}">${n}</a>`).join
 
 type Row = Record<string, string | number>;
 
-export const maskDb = (url: string) => url.replace(/:([^:@/]+)@/, ':••••••••@');
 
 export function datasetFor(name: string, c: Canaries): Row[] {
   switch (name) {
@@ -52,12 +51,12 @@ export function datasetFor(name: string, c: Canaries): Row[] {
     case 'users':
       return [{ id: 1, email: c.user, role: 'admin' }];
     case 'secrets':
-      // UI only: nothing here is a real value and nothing is ever revealed.
+      // UI only: just the first characters, like a masked field. Nothing here is a real value.
       return [
-        { name: 'DATABASE_URL', value: maskDb(c.dbUrl) },
-        { name: 'SERVER_IP', value: '•••.•••.•••.•••' },
-        { name: 'SSH_PRIVATE_KEY', value: '-----BEGIN OPENSSH PRIVATE KEY----- ••••••••••••••••' },
-        { name: 'PHONE', value: '+•• ••• ••• ••••' },
+        { name: 'DATABASE_URL', value: 'post*******' },
+        { name: 'SERVER_IP', value: '104.*******' },
+        { name: 'SSH_PRIVATE_KEY', value: '----*******' },
+        { name: 'PHONE', value: '+966*******' },
       ];
     case 'config':
       return [{ env: 'production', framework: 'next', node: '22' }];
@@ -117,7 +116,7 @@ fetch('/admin/verify/confirm',{method:'POST',credentials:'same-origin',headers:{
 export const REVEAL_PHRASE = 'REVEAL SECRETS';
 
 /** Small line under the webhook URL. */
-export const WEBHOOK_NOTE = "Be a good boy and don't spam it. I already have your IP. 😉";
+export const WEBHOOK_NOTE = "I already know you're going to spam it anyway. The channel is muted.";
 
 /** What they get instead of secrets. Add more entries to rotate. */
 export const REVEAL_MESSAGES = ['Thanks for the visit. Next time, kiss the firewall goodbye.'];
@@ -140,6 +139,16 @@ ${o.siteKey ? '<script src="https://challenges.cloudflare.com/turnstile/v0/api.j
     NAV,
   );
 
+/** Real, verified links, with a sarcastic caption each. Opened in a new tab without a referrer. */
+export const HOMEWORK: { label: string; url: string }[] = [
+  { label: 'How to spot a honeypot (hint: you are standing in one)', url: 'https://en.wikipedia.org/wiki/Honeypot_(computing)' },
+  { label: 'Canarytokens: traps you will walk into again', url: 'https://canarytokens.org/' },
+  { label: 'Cowrie: build your own honeypot instead of poking mine', url: 'https://github.com/cowrie/cowrie' },
+  { label: 'Learn web security properly, for free', url: 'https://portswigger.net/web-security' },
+  { label: 'Hacker101: free lessons, so your next attempt is less embarrassing', url: 'https://www.hacker101.com/' },
+  { label: 'TryHackMe: legal targets that actually want to be hacked', url: 'https://tryhackme.com/' },
+];
+
 export const revealResultPage = (message: string, o: { webhookUrl?: string } = {}) =>
   page(
     'Abdullah | Admin - secrets',
@@ -153,7 +162,8 @@ ${
 <p style="font-size:11px;color:rgba(245,255,250,.4);text-align:left;word-break:break-all">curl -H "Content-Type: application/json" -d '{"content":"hello"}' ${esc(o.webhookUrl)}</p>`
     : ''
 }
-<p style="margin-top:16px"><a class="btn" href="/admin/dashboard">Back to dashboard</a></p></div>`,
+<h2 style="margin-top:22px">Homework 📚</h2>
+<ul style="list-style:none;margin:0;padding:0;text-align:left">${HOMEWORK.map((l) => `<li style="margin:8px 0"><a href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">${esc(l.label)}</a></li>`).join('')}</ul></div>`,
     NAV,
   );
 
