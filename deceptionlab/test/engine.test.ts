@@ -90,10 +90,11 @@ describe('traps', () => {
   it('only trap paths are answered; the portfolio is passed through', () => {
     for (const p of ['/', '/_next/static/chunks/a.js', '/favicon.png', '/logos/ibm.png', '/robots.txt', '/lab-notes'])
       expect(isTrapPath(p)).toBe(false);
-    for (const p of ['/.env', '/admin', '/Admin/Users', '/api/v1/users', '/backup.sql', '/.ssh/config', '/wp-login.php'])
+    for (const p of ['/.env', '/admin', '/admin/login', '/Admin/Users', '/api/v1/users', '/api/auth/login', '/backup.sql', '/.ssh/config'])
       expect(isTrapPath(p)).toBe(true);
     // removed because they read as obvious honeypot bait
-    for (const p of ['/.aws/credentials', '/passwords.env', '/.git/config', '/.env.local', '/dump.sql', '/ssh_config'])
+    for (const p of ['/.aws/credentials', '/passwords.env', '/.git/config', '/.env.local', '/dump.sql', '/ssh_config',
+      '/wp-login.php', '/wp-admin', '/phpmyadmin', '/administrator', '/admin.php', '/login', '/graphql', '/.ssh/authorized_keys'])
       expect(isTrapPath(p)).toBe(false);
   });
 

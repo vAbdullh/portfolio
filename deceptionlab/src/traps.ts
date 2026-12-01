@@ -34,17 +34,10 @@ const html = (body: string, status = 200, extra: HeadersInit = {}) =>
 const redirect = (to: string, extra: HeadersInit = {}) =>
   new Response(null, { status: 302, headers: { location: to, ...NOSTORE, ...extra } });
 
-const LOGIN_PATHS = new Set([
-  '/admin',
-  '/admin/login',
-  '/administrator',
-  '/admin.php',
-  '/wp-login.php',
-  '/wp-admin',
-  '/login',
-  '/phpmyadmin',
-]);
-const JSON_LOGIN_PATHS = new Set(['/api/auth/login', '/api/login', '/api/v1/auth/login']);
+// Deliberately minimal: a real portfolio would not answer wp-login.php, phpmyadmin, /administrator, /login and
+// friends side by side. One admin entry point and one JSON login are enough to look like a custom back office.
+const LOGIN_PATHS = new Set(['/admin', '/admin/login']);
+const JSON_LOGIN_PATHS = new Set(['/api/auth/login']);
 // Deliberately few: a real site would not expose a dozen look-alike files.
 const CRED_FILES = new Set(['/.env']);
 const BACKUP_FILES = new Set(['/backup.sql']);
@@ -248,8 +241,7 @@ export function isTrapPath(raw: string): boolean {
     BACKUP_FILES.has(p) ||
     SSH_FILES.has(p) ||
     p.startsWith('/admin/') ||
-    p.startsWith('/api/') ||
-    p === '/graphql'
+    p.startsWith('/api/')
   );
 }
 
@@ -307,7 +299,7 @@ export function handleTrap(ctx: TrapContext): TrapHit {
   if (SSH_FILES.has(p)) return { kind: 'ssh_config', res: text(SSH_CONFIG) };
 
   // API: reused canary key, an existing decoy session, or plain enumeration.
-  if (p.startsWith('/api/') || p === '/graphql') {
+  if (p.startsWith('/api/')) {
     const auth = ctx.headers.get('authorization') ?? '';
     const key = ctx.headers.get('x-api-key') ?? auth.replace(/^bearer\s+/i, '');
     const name = p.replace(/^\/api(\/v1)?\//, '').split('/')[0];
