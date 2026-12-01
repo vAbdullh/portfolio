@@ -6,7 +6,6 @@ export interface Env {
   CANARY_SEED: string;
   TURNSTILE_SECRET?: string; // secret: Cloudflare Turnstile secret key; without it the Turnstile check is skipped
   TURNSTILE_SITE_KEY?: string; // public widget key rendered on the login page
-  DISCORD_WEBHOOK_URL?: string; // secret: where visitor messages are relayed; the message form is hidden until it is set
   DECOY_PASSWORD?: string; // optional secret: the admin password planted in the decoy files (kept out of git)
   GITHUB_TOKEN?: string;
   GITHUB_REPO: string;

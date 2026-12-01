@@ -2,7 +2,6 @@ import { Hono } from 'hono';
 import { KIND_META } from './engine';
 import { flushPending, syncIncident } from './github';
 import { type Gate, checkGate, formToken } from './gate';
-import { messageQuotaOk, sendToDiscord, webhookConfigured } from './relay';
 import { preCookieValue, sessionCookieValue, verifyPre, verifySession } from './session';
 import { purgeOldEvents, recordEvent } from './store';
 import { deriveCanaries, handleTrap, isTrapPath } from './traps';
@@ -51,14 +50,14 @@ app.all('*', async (c) => {
   // Human gate: only the login post and the "trust this device" click are judged here.
   let gate: Gate | undefined;
   const np = normalizePath(url.pathname);
-  if (req.method === 'POST' && (np === '/admin/login' || np === '/admin/secrets/reveal' || np === '/admin/secrets/message')) {
+  if (req.method === 'POST' && (np === '/admin/login' || np === '/admin/secrets/reveal')) {
     const f = new URLSearchParams(body);
     gate = await checkGate(
       c.env,
       { t: f.get('t'), ck: f.get('ck'), hp: f.get('website'), turnstile: f.get('cf-turnstile-response') },
       now,
       ip,
-      { turnstile: np !== '/admin/secrets/message' }, // the message form relies on the session + click/dwell gate
+      { turnstile: true },
     );
   } else if (req.method === 'POST' && np === '/admin/verify/confirm') {
     let j: { v?: string; ck?: string } = {};
@@ -69,9 +68,6 @@ app.all('*', async (c) => {
     }
     gate = await checkGate(c.env, { t: j.v, ck: j.ck }, now, ip, { turnstile: false });
   }
-
-  const canMessage = webhookConfigured(c.env);
-  const quotaOk = canMessage && np === '/admin/secrets/message' && req.method === 'POST' ? await messageQuotaOk(c.env, actor, now) : undefined;
 
   const hit = handleTrap({
     method: req.method,
@@ -86,8 +82,6 @@ app.all('*', async (c) => {
     formToken: pageToken,
     siteKey: c.env.TURNSTILE_SITE_KEY,
     gate,
-    canMessage,
-    messageQuotaOk: quotaOk,
   });
 
   // Access context: where the request claims to come from (sanitized, capped).
@@ -111,7 +105,6 @@ app.all('*', async (c) => {
           kind: hit.kind,
           detail,
         });
-        if (hit.relay) await sendToDiscord(c.env, id, hit.relay);
         if (KIND_META[hit.kind].stage > 0) await syncIncident(c.env, id, now);
       } catch (err) {
         console.error('record failed', err);

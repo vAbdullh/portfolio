@@ -137,24 +137,12 @@ ${o.siteKey ? '<script src="https://challenges.cloudflare.com/turnstile/v0/api.j
     NAV,
   );
 
-export const revealResultPage = (message: string, o: PageOpts & { canSend?: boolean; sent?: boolean; err?: string } = {}) =>
+export const revealResultPage = (message: string) =>
   page(
     'Abdullah | Admin - secrets',
     `<div class="box" style="max-width:520px;margin:24px auto;text-align:center"><h2>Secrets</h2>
 <p style="font-size:20px;line-height:1.5;margin:20px 0">${esc(message)}</p>
-${
-  o.sent
-    ? '<p style="color:rgba(245,255,250,.7)">Message sent. The admin may or may not read it. 😉</p>'
-    : o.canSend
-      ? `<form id="lf" method="post" action="/admin/secrets/message" style="text-align:left;margin-top:8px">
-<label>Got something to say? Tell the admin.</label>${o.err ? `<p class="err">${esc(o.err)}</p>` : ''}
-<textarea name="message" maxlength="300" rows="3" placeholder="Optional" style="width:100%;background:#16161b;color:#f5fffa;border:1px solid rgba(255,255,255,.1);border-radius:10px;padding:10px 12px;font-size:14px;font-family:inherit"></textarea>
-<input type="text" name="website" tabindex="-1" autocomplete="off" aria-hidden="true" style="position:absolute;left:-9999px;height:0;width:0;opacity:0">
-<input type="hidden" name="t" value="${esc(o.formToken ?? '')}"><input type="hidden" name="ck" value="">
-<button class="ghost">Send</button></form><script>${GATE_JS}</script>`
-      : ''
-}
-<p style="margin-top:16px"><a class="btn" href="/admin/dashboard">Back to dashboard</a></p></div>`,
+<p><a class="btn" href="/admin/dashboard">Back to dashboard</a></p></div>`,
     NAV,
   );
 
