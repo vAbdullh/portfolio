@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { BEGIN, END, classify, inferObjective, issueEligible, mergeBody, renderIssueSection, severityFor, type IncidentRow } from '../src/engine';
 import { actionFor, deriveCanaries, handleTrap, isTrapPath, type TrapContext } from '../src/traps';
 import { MIN_DWELL_MS, checkGate, formToken } from '../src/gate';
+import { visibleWebhook } from '../src/webhook';
 import { preCookieValue, sessionCookieValue, verifyPre, verifySession } from '../src/session';
 import { hmacHex, mdCode, normalizePath } from '../src/util';
 
@@ -469,5 +470,37 @@ describe('pre-session cookie', () => {
     expect(await verifySession('seed', `dl_pre=${v}`)).toBeNull();
     // and the real session is not a pre cookie
     expect(await verifyPre('seed', `dl_pre=${await sessionCookieValue('seed', actor)}`, now)).toBeNull();
+  });
+});
+
+describe('webhook shown under the message', () => {
+  const HOOK = 'https://discord.com/api/webhooks/123456789012345678/abcDEF-_ghi';
+  const NOTE = 'Thanks for the visit. Next time, kiss the firewall goodbye.';
+  const OK = { ok: true, reasons: [] as string[] };
+  const reveal = async (extra: Partial<TrapContext> = {}) => {
+    const canaries = await deriveCanaries('seed');
+    const body = new URLSearchParams({ confirm: 'REVEAL SECRETS', website: '', t: 'x', ck: '1.2000' }).toString();
+    return handleTrap({ method: 'POST', path: '/admin/secrets/reveal', headers: new Headers({ cookie: 'dl_sess=tok' }), body, canaries, sessionToken: 'tok', authed: true, gate: OK, ...extra });
+  };
+
+  it('only a real discord webhook url is ever echoed to the page', () => {
+    expect(visibleWebhook(HOOK)).toBe(HOOK);
+    for (const bad of [undefined, '', 'http://discord.com/api/webhooks/1/a', 'https://evil.test/api/webhooks/1/a', 'https://discord.com.evil.test/api/webhooks/1/a', '"><script>alert(1)</script>'])
+      expect(visibleWebhook(bad)).toBeUndefined();
+  });
+  it('the url (and a curl hint) appears openly under the message', async () => {
+    const html = await (await reveal({ webhookUrl: HOOK })).res.text();
+    expect(html).toContain(NOTE);
+    expect(html).toContain('Got something to say? Tell the admin:');
+    expect(html).toContain(`>${HOOK}</code>`);
+    expect(html).toContain(`curl -H "Content-Type: application/json"`);
+    expect(html.indexOf(NOTE)).toBeLessThan(html.indexOf(HOOK)); // under the message
+  });
+  it('nothing is shown when no webhook is configured, and there is no relay form or endpoint', async () => {
+    const html = await (await reveal()).res.text();
+    expect(html).toContain(NOTE);
+    expect(html).not.toContain('Tell the admin');
+    expect(html).not.toContain('<textarea');
+    expect(isTrapPath('/admin/secrets/message')).toBe(true); // under /admin/, answered as a plain decoy 404 now
   });
 });

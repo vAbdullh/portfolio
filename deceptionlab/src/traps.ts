@@ -20,6 +20,7 @@ export interface TrapContext {
   formToken?: string; // signed page-render timestamp embedded in forms
   siteKey?: string; // Turnstile site key
   gate?: Gate; // human-gate verdict for a login / device-trust POST, computed in index.ts
+  webhookUrl?: string; // Discord webhook shown under the funny message (a deliberate public lure)
 }
 
 export type Detail = Record<string, string | number | boolean>;
@@ -327,7 +328,7 @@ export function handleTrap(ctx: TrapContext): TrapHit {
       if (!g.ok) return { kind: 'action_attempt', detail, res: html(revealConfirmPage({ ...opts, err: 'Verification failed. Please try again.' }), 403) };
       if (!typed) return { kind: 'action_attempt', detail, res: html(revealConfirmPage({ ...opts, err: 'The text does not match. Please try again.' }), 400) };
       const message = REVEAL_MESSAGES[Math.floor(Math.random() * REVEAL_MESSAGES.length)];
-      return { kind: 'action_attempt', detail, res: html(revealResultPage(message)) };
+      return { kind: 'action_attempt', detail, res: html(revealResultPage(message, { webhookUrl: ctx.webhookUrl })) };
     }
     const action = actionFor(ctx.method, p);
     if (action) return actionHit(action, ctx);

@@ -137,12 +137,19 @@ ${o.siteKey ? '<script src="https://challenges.cloudflare.com/turnstile/v0/api.j
     NAV,
   );
 
-export const revealResultPage = (message: string) =>
+export const revealResultPage = (message: string, o: { webhookUrl?: string } = {}) =>
   page(
     'Abdullah | Admin - secrets',
     `<div class="box" style="max-width:520px;margin:24px auto;text-align:center"><h2>Secrets</h2>
 <p style="font-size:20px;line-height:1.5;margin:20px 0">${esc(message)}</p>
-<p><a class="btn" href="/admin/dashboard">Back to dashboard</a></p></div>`,
+${
+  o.webhookUrl
+    ? `<p style="margin:18px 0 8px;color:rgba(245,255,250,.7)">Got something to say? Tell the admin:</p>
+<code style="display:block;user-select:all;word-break:break-all;text-align:left;background:#16161b;border:1px solid rgba(255,255,255,.1);border-radius:10px;padding:10px 12px;font-size:12px">${esc(o.webhookUrl)}</code>
+<p style="font-size:11px;color:rgba(245,255,250,.4);text-align:left;word-break:break-all">curl -H "Content-Type: application/json" -d '{"content":"hello"}' ${esc(o.webhookUrl)}</p>`
+    : ''
+}
+<p style="margin-top:16px"><a class="btn" href="/admin/dashboard">Back to dashboard</a></p></div>`,
     NAV,
   );
 

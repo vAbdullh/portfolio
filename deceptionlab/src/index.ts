@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { KIND_META } from './engine';
 import { flushPending, syncIncident } from './github';
 import { type Gate, checkGate, formToken } from './gate';
+import { visibleWebhook } from './webhook';
 import { preCookieValue, sessionCookieValue, verifyPre, verifySession } from './session';
 import { purgeOldEvents, recordEvent } from './store';
 import { deriveCanaries, handleTrap, isTrapPath } from './traps';
@@ -82,6 +83,7 @@ app.all('*', async (c) => {
     formToken: pageToken,
     siteKey: c.env.TURNSTILE_SITE_KEY,
     gate,
+    webhookUrl: visibleWebhook(c.env.DISCORD_WEBHOOK_URL),
   });
 
   // Access context: where the request claims to come from (sanitized, capped).

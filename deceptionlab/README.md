@@ -42,6 +42,11 @@ click/dwell gate, and a typed confirmation (`REVEAL SECRETS`, case-insensitive).
 (`REVEAL_MESSAGES` in `src/decoy.ts`; add entries to rotate). No real or canary value is shown. Each attempt is recorded as
 `reveal_secrets` with `confirmed`, `phrase_ok` and the gate outcome; the typed text itself is never stored.
 
+**A webhook under the joke (optional).** If the `DISCORD_WEBHOOK_URL` Worker secret is set to a real
+`https://discord.com/api/webhooks/...` URL, it is shown openly under the funny message (with a curl one-liner) so the visitor can message
+you directly. It is deliberately public: use a webhook on a muted channel in a throwaway server, and expect spam. Anything that does not look
+like a Discord webhook URL is never echoed. Nothing is relayed or stored by the Worker, so there is no per-visitor attribution for these messages.
+
 **Containment is tag-only.** When a canary credential was used *and* the source attempted an operation in the
 fake admin, the issue gets the `contain-recommended` label. Nothing is blocked automatically.
 
