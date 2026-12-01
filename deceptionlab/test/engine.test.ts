@@ -122,6 +122,9 @@ describe('traps', () => {
     expect(form.kind).toBe('canary_reuse');
     expect(form.detail).toMatchObject({ canary: 'C2-passwords', method: 'form' });
     expect(form.res.headers.get('set-cookie')).toContain('dl_sess=tok');
+    expect(form.res.headers.get('set-cookie')).toContain('Max-Age=');
+    expect(form.res.status).toBe(200); // cookie rides a normal page, not a 302
+    expect(await form.res.text()).toContain('url=/admin/dashboard');
     const js = (await run('POST', '/api/auth/login', {}, JSON.stringify({ email: c.user, password: c.passwords['C3-backup'] }))).hit;
     expect(js.detail).toMatchObject({ canary: 'C3-backup', method: 'json' });
     const basic = btoa(`${c.user}:${c.passwords['C1-env']}`);

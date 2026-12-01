@@ -164,14 +164,26 @@ function attemptLogin(ctx: TrapContext, user: string, pass: string, method: Logi
   const c = ctx.canaries;
   const canary = canaryForPassword(c, pass);
   const via = method === 'form' ? 'admin_login' : `${method}_login`;
-  const cookie = `dl_sess=${ctx.sessionToken}; Path=/; HttpOnly; Secure; SameSite=Lax`;
+  // Max-Age so mobile browsers keep it as a persistent cookie rather than a fragile session cookie.
+  const cookie = `dl_sess=${ctx.sessionToken}; Path=/; Max-Age=21600; HttpOnly; Secure; SameSite=Lax`;
 
   if (canary && user.toLowerCase() === c.user) {
     // Credentials only ever exposed by a decoy file: strongest signal we have. Grant the fake session.
+    // Form logins get a normal 200 page that sets the cookie and then forwards: some mobile browsers (e.g. Firefox
+    // on iOS) drop cookies set on a 302, which looked like "nothing happened". Basic clients still get a redirect.
     const res =
       method === 'json'
         ? json({ ok: true, redirect: '/admin/dashboard' }, 200, { 'set-cookie': cookie })
-        : redirect('/admin/dashboard', { 'set-cookie': cookie });
+        : method === 'form'
+          ? html(
+              page(
+                'Signing in',
+                '<div class="card"><p>Signing in&hellip; <a href="/admin/dashboard">Continue</a></p></div><meta http-equiv="refresh" content="0;url=/admin/dashboard">',
+              ),
+              200,
+              { 'set-cookie': cookie },
+            )
+          : redirect('/admin/dashboard', { 'set-cookie': cookie });
     return { ok: true, hit: { kind: 'canary_reuse', detail: { via, method, canary, user: clean(user, 64) }, res } };
   }
 
