@@ -63,7 +63,7 @@ app.all('*', async (c) => {
   // Human gate: only the login post and the "trust this device" click are judged here.
   let gate: Gate | undefined;
   const np = normalizePath(url.pathname);
-  if (req.method === 'POST' && np === '/admin/login') {
+  if (req.method === 'POST' && (np === '/admin/login' || np === '/admin/secrets/reveal')) {
     const f = new URLSearchParams(body);
     gate = await checkGate(
       c.env,

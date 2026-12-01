@@ -22,7 +22,7 @@ h2{margin:0 0 12px;font-size:12px;letter-spacing:.12em;text-transform:uppercase;
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}.stat b{display:block;font-family:'Russo One',sans-serif;font-size:28px;color:#fff}.stat span{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:rgba(245,255,250,.5)}
 label{display:block;font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:rgba(245,255,250,.5);margin:10px 0 4px}
 input{width:100%;background:#16161b;color:#f5fffa;border:1px solid rgba(255,255,255,.1);border-radius:10px;padding:10px 12px;font-size:14px}input:focus{outline:2px solid #483D8B}
-button{background:#483D8B;color:#fff;border:0;border-radius:10px;padding:10px 16px;font-size:14px;cursor:pointer;margin-top:12px}button.ghost{background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.1)}
+button{background:#483D8B;color:#fff;border:0;border-radius:10px;padding:10px 16px;font-size:14px;cursor:pointer;margin-top:12px}a.btn{display:inline-block;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.1);color:#fff;text-decoration:none;border-radius:10px;padding:10px 16px;font-size:14px}button:disabled{opacity:.5;cursor:not-allowed}button.ghost{background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.1)}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.row form{margin:0}a{color:#f5fffa}code{font-family:ui-monospace,monospace;color:#c9c3ea;word-break:break-all}
 table{width:100%;border-collapse:collapse}td,th{border-bottom:1px solid #16161b;padding:8px 6px;text-align:left;font-size:13px;word-break:break-all}th{color:rgba(245,255,250,.5);font-weight:600}
 .err{color:#f87171;font-size:13px;margin:0 0 8px}foot,.foot{display:flex;gap:16px;justify-content:center;padding:14px;font-size:12px;color:rgba(245,255,250,.4)}.foot a{color:rgba(245,255,250,.6);text-decoration:none}`;
@@ -52,9 +52,12 @@ export function datasetFor(name: string, c: Canaries): Row[] {
     case 'users':
       return [{ id: 1, email: c.user, role: 'admin' }];
     case 'secrets':
+      // UI only: nothing here is a real value and nothing is ever revealed.
       return [
         { name: 'DATABASE_URL', value: maskDb(c.dbUrl) },
-        { name: 'JWT_SECRET', value: '••••••••••••••••••••••••' },
+        { name: 'SERVER_IP', value: '•••.•••.•••.•••' },
+        { name: 'SSH_PRIVATE_KEY', value: '-----BEGIN OPENSSH PRIVATE KEY----- ••••••••••••••••' },
+        { name: 'PHONE', value: '+•• ••• ••• ••••' },
       ];
     case 'config':
       return [{ env: 'production', framework: 'next', node: '22' }];
@@ -110,6 +113,39 @@ fetch('/admin/verify/confirm',{method:'POST',credentials:'same-origin',headers:{
 .catch(function(){m.textContent='Something went wrong. Please try again.';m.style.display='block';b.disabled=false})});})();</script>`,
   );
 
+/** The phrase a visitor must type before "revealing" anything (compared case-insensitively). */
+export const REVEAL_PHRASE = 'REVEAL SECRETS';
+
+/** What they get instead of secrets. Add more entries to rotate. */
+export const REVEAL_MESSAGES = ['Thanks for the visit. Next time, kiss the firewall goodbye.'];
+
+export const revealConfirmPage = (o: PageOpts & { err?: string } = {}) =>
+  page(
+    'Abdullah | Admin - reveal secrets',
+    `<div class="box" style="max-width:460px;margin:24px auto"><h2>Reveal secrets</h2>
+<p><b>Are you sure you want to reveal the secrets?</b></p>
+<p style="color:rgba(245,255,250,.6);font-size:13px">This will display the database connection, server IP, SSH key and phone number. This action is recorded.</p>
+${o.err ? `<p class="err">${esc(o.err)}</p>` : ''}
+<form id="lf" method="post" action="/admin/secrets/reveal"><label>Type <b>${esc(REVEAL_PHRASE)}</b> to confirm</label>
+<input name="confirm" autocomplete="off" autocapitalize="characters" spellcheck="false">
+<input type="text" name="website" tabindex="-1" autocomplete="off" aria-hidden="true" style="position:absolute;left:-9999px;height:0;width:0;opacity:0">
+<input type="hidden" name="t" value="${esc(o.formToken ?? '')}"><input type="hidden" name="ck" value="">
+${o.siteKey ? `<div class="cf-turnstile" data-sitekey="${esc(o.siteKey)}" data-theme="dark" style="margin-top:12px"></div>` : ''}
+<div class="row"><button id="go" disabled>Confirm</button><a class="btn" href="/admin/secrets" style="margin-top:12px">Cancel</a></div></form></div>
+${o.siteKey ? '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>' : ''}<script>${GATE_JS}
+(function(){var i=document.querySelector('[name=confirm]'),g=document.getElementById('go');function u(){g.disabled=i.value.trim().toUpperCase()!=='${esc(REVEAL_PHRASE)}'}['input','paste','keyup','change'].forEach(function(n){i.addEventListener(n,u)});u();})();</script>`,
+    NAV,
+  );
+
+export const revealResultPage = (message: string) =>
+  page(
+    'Abdullah | Admin - secrets',
+    `<div class="box" style="max-width:520px;margin:24px auto;text-align:center"><h2>Secrets</h2>
+<p style="font-size:20px;line-height:1.5;margin:20px 0">${esc(message)}</p>
+<p><a class="btn" href="/admin/dashboard">Back to dashboard</a></p></div>`,
+    NAV,
+  );
+
 export function adminPage(name: string, c: Canaries): string {
   let body: string;
   switch (name) {
@@ -131,7 +167,7 @@ export function adminPage(name: string, c: Canaries): string {
       break;
     case 'secrets':
       body = `<div class="box"><h2>Environment</h2>${table(datasetFor('secrets', c))}
-<form method="post" action="/admin/secrets/reveal"><button class="ghost">Reveal values</button></form></div>`;
+<p><a class="btn" href="/admin/secrets/reveal">Reveal secrets</a></p></div>`;
       break;
     default:
       body = `<div class="grid"><div class="box stat"><b>${PROJECTS.length}</b><span>Projects</span></div><div class="box stat"><b>1</b><span>Users</span></div><div class="box stat"><b>prod</b><span>Environment</span></div></div>

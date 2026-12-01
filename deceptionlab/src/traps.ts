@@ -1,5 +1,5 @@
 import { CANARY_CREDS, type Canaries, canaryForPassword } from './canaries';
-import { PAGE_NAMES, PROJECTS, adminPage, datasetFor, loginPage, page, verifyPage } from './decoy';
+import { PAGE_NAMES, PROJECTS, REVEAL_MESSAGES, REVEAL_PHRASE, adminPage, datasetFor, loginPage, page, revealConfirmPage, revealResultPage, verifyPage } from './decoy';
 import type { Gate } from './gate';
 import type { Kind } from './engine';
 import { clean, normalizePath } from './util';
@@ -228,9 +228,6 @@ function actionHit(action: string, ctx: TrapContext, extra: Detail = {}): TrapHi
         'text/csv',
       );
       break;
-    case 'reveal_secrets':
-      res = json({ DATABASE_URL: c.dbUrl, JWT_SECRET: c.jwtSecret });
-      break;
     case 'create_account':
     case 'create_project':
       res = json({ id: 3, status: 'created' }, 201);
@@ -311,6 +308,26 @@ export function handleTrap(ctx: TrapContext): TrapHit {
       const basic = basicCreds(ctx.headers);
       if (basic) return attemptLogin(ctx, basic.user, basic.pass, 'basic').hit;
       return { kind: 'dashboard_unauth', res: redirect('/admin/login') };
+    }
+    // "Reveal secrets": confirmation page, human gate and a typed phrase; the reward is a joke, never a value.
+    if (p === '/admin/secrets/reveal') {
+      const opts = { formToken: ctx.formToken, siteKey: ctx.siteKey };
+      if (ctx.method !== 'POST') return { kind: 'exploration', detail: { page: 'secrets/reveal' }, res: html(revealConfirmPage(opts)) };
+      const g: Gate = ctx.gate ?? { ok: false, reasons: ['token'] };
+      const typed = (parseForm(ctx.body).get('confirm') ?? '').trim().toUpperCase() === REVEAL_PHRASE;
+      const fields = fieldNames(ctx.body);
+      const detail: Detail = {
+        action: 'reveal_secrets',
+        confirmed: g.ok && typed,
+        phrase_ok: typed,
+        gate: g.ok ? 'passed' : 'failed',
+        ...(g.ok ? {} : { reasons: g.reasons.join(',') }),
+        ...(fields ? { fields } : {}),
+      };
+      if (!g.ok) return { kind: 'action_attempt', detail, res: html(revealConfirmPage({ ...opts, err: 'Verification failed. Please try again.' }), 403) };
+      if (!typed) return { kind: 'action_attempt', detail, res: html(revealConfirmPage({ ...opts, err: 'The text does not match. Please try again.' }), 400) };
+      const message = REVEAL_MESSAGES[Math.floor(Math.random() * REVEAL_MESSAGES.length)];
+      return { kind: 'action_attempt', detail, res: html(revealResultPage(message)) };
     }
     const action = actionFor(ctx.method, p);
     if (action) return actionHit(action, ctx);

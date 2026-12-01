@@ -281,11 +281,12 @@ describe('traps', () => {
     expect(users).toContain('admin@abdullh.tech');
     expect(users).toContain('name="password"');
     const sec = await (await run('GET', '/admin/secrets', authed)).hit.res.text();
-    expect(sec).toContain('DATABASE_URL');
-    expect(sec).toContain('JWT_SECRET');
+    for (const k of ['DATABASE_URL', 'SERVER_IP', 'SSH_PRIVATE_KEY', 'PHONE']) expect(sec).toContain(k);
+    expect(sec).toContain('href="/admin/secrets/reveal"');
     const c = await deriveCanaries(SEED);
-    expect(sec).not.toContain(c.dbPassword); // masked until "Reveal"
+    expect(sec).not.toContain(c.dbPassword); // UI only: values are masked and never revealed
     expect(sec).not.toContain(c.jwtSecret);
+    expect(sec).toContain('•••.•••.•••.•••');
   });
 
   it('stage 5: attempted operations are recorded by name with field names only', async () => {
@@ -311,11 +312,62 @@ describe('traps', () => {
     expect(edit.detail).toEqual({ action: 'edit_project', fields: 'name,link' });
     expect(JSON.stringify(edit.detail)).not.toMatch(/Hacked|evil/);
 
-    const reveal = (await run('POST', '/admin/secrets/reveal', authed)).hit;
-    expect(reveal.detail).toMatchObject({ action: 'reveal_secrets' });
-    const rv = await reveal.res.json() as Record<string, string>;
-    const c = await deriveCanaries(SEED);
-    expect(rv).toEqual({ DATABASE_URL: c.dbUrl, JWT_SECRET: c.jwtSecret });
+  });
+
+  describe('reveal secrets', () => {
+    const form = (confirm: string) => new URLSearchParams({ confirm, website: '', t: 'x', ck: '1.2000' }).toString();
+    const MSG = 'Thanks for the visit. Next time, kiss the firewall goodbye.';
+
+    it('GET shows the "are you sure" page with Turnstile and a type-to-confirm input; nothing is revealed', async () => {
+      const { hit, c } = await run('GET', '/admin/secrets/reveal', authed, '', { formToken: '1700000000000.abc', siteKey: '0xSITEKEY' });
+      expect(hit.kind).toBe('exploration');
+      expect(hit.detail).toEqual({ page: 'secrets/reveal' });
+      const html = await hit.res.text();
+      expect(html).toContain('Are you sure you want to reveal the secrets?');
+      expect(html).toContain('REVEAL SECRETS');
+      expect(html).toContain('name="confirm"');
+      expect(html).toContain('class="cf-turnstile" data-sitekey="0xSITEKEY"');
+      expect(html).toContain('name="t" value="1700000000000.abc"');
+      expect(html).toContain('id="go" disabled');
+      expect(html).not.toContain(MSG);
+      expect(html).not.toContain(c.dbPassword);
+    });
+    it('POST with a passed gate and the right phrase shows the funny message (and still no secrets)', async () => {
+      for (const typed of ['REVEAL SECRETS', 'reveal secrets', '  Reveal Secrets  ']) {
+        const { hit, c } = await run('POST', '/admin/secrets/reveal', authed, form(typed), { gate: OK });
+        expect(hit.kind).toBe('action_attempt');
+        expect(hit.detail).toMatchObject({ action: 'reveal_secrets', confirmed: true, phrase_ok: true, gate: 'passed' });
+        expect(hit.res.status).toBe(200);
+        const html = await hit.res.text();
+        expect(html).toContain(MSG);
+        for (const secret of [c.dbPassword, c.dbUrl, c.jwtSecret, c.password]) expect(html).not.toContain(secret);
+      }
+    });
+    it('wrong phrase or failed gate: back to the confirmation page, recorded, no message', async () => {
+      const wrong = (await run('POST', '/admin/secrets/reveal', authed, form('please'), { gate: OK })).hit;
+      expect(wrong.detail).toMatchObject({ confirmed: false, phrase_ok: false, gate: 'passed' });
+      expect(wrong.res.status).toBe(400);
+      const wt = await wrong.res.text();
+      expect(wt).toContain('The text does not match');
+      expect(wt).not.toContain(MSG);
+      const bad = (await run('POST', '/admin/secrets/reveal', authed, form('REVEAL SECRETS'), { gate: { ok: false, reasons: ['turnstile'] } })).hit;
+      expect(bad.detail).toMatchObject({ confirmed: false, phrase_ok: true, gate: 'failed', reasons: 'turnstile' });
+      expect(bad.res.status).toBe(403);
+      const bt = await bad.res.text();
+      expect(bt).toContain('Verification failed');
+      expect(bt).not.toContain(MSG);
+      const nogate = (await run('POST', '/admin/secrets/reveal', authed, form('REVEAL SECRETS'))).hit; // a script: no gate at all
+      expect(nogate.res.status).toBe(403);
+    });
+    it('only the typed phrase is judged: the typed text itself is never stored, only field names', async () => {
+      const { hit } = await run('POST', '/admin/secrets/reveal', authed, form('REVEAL SECRETS'), { gate: OK });
+      expect(JSON.stringify(hit.detail)).not.toContain('REVEAL SECRETS');
+      expect(String((hit.detail as Record<string, unknown>).fields)).toContain('confirm');
+    });
+    it('needs the decoy session like every admin page', async () => {
+      expect((await run('POST', '/admin/secrets/reveal', {}, form('REVEAL SECRETS'), { gate: OK })).hit.kind).toBe('dashboard_unauth');
+      expect((await run('GET', '/admin/secrets/reveal')).hit.kind).toBe('dashboard_unauth');
+    });
   });
 
   it('api: no session enumerates, a session explores and writes are actions; a bearer key opens nothing', async () => {

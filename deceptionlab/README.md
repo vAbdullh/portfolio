@@ -15,8 +15,8 @@ the portfolio and manages the same two public projects (Protothon, RoboCup Websi
 | 1 Discovery | Finds leaked files | `/.env` (admin email + password, DB url, JWT), `/backup.sql`, `/.ssh/config` | `file_discovery`, `backup_discovery`, `ssh_config` |
 | 2 Authentication | Uses the leaked credentials | `/admin` -> `POST /admin/login` (form, human gate) -> `/admin/verify` (trust this device); JSON `/api/auth/login` and HTTP Basic are recorded but never granted | `admin_page`, `login_attempt`, `canary_reuse` |
 | 3 Access | Reaches the fake admin | `/admin/dashboard` (needs the decoy session) | `dashboard_unauth`, `dashboard_access` |
-| 4 Exploration | Browses the fake admin | `/admin/{projects,users,secrets}`, `/api/v1/*` | `exploration`, `api_enum` |
-| 5 Interaction | Tries to export, edit, create, delete | edit/add/delete project, change account email/password, add user, reveal secrets, export, upload | `action_attempt` |
+| 4 Exploration | Browses the fake admin | `/admin/{projects,users,secrets}`, `/api/v1/*` (secrets page lists DB connection, server IP, SSH key, phone: UI only, all masked) | `exploration`, `api_enum` |
+| 5 Interaction | Tries to export, edit, create, delete | edit/add/delete project, change account email/password, add user, export, upload, and "Reveal secrets" (see below) | `action_attempt` |
 | 6 Incident | (automatic) | correlation, scoring, one GitHub issue, `contain-recommended` label | |
 
 **Canaries.** One admin password is planted in both `.env` and `backup.sql`; reusing it is `canary_reuse` (id `C1-creds`).
@@ -36,6 +36,11 @@ JSON and HTTP Basic logins can never pass the gate. A canary credential used wit
 (`canary_reuse`, `gate: failed`, with reasons) so you still see who read `.env`, but nothing is granted. The issue lists the gate
 outcomes ("login passed", "login failed (dwell,turnstile)", "device check confirmed"). Honest scope: this stops scripts and raises the
 cost for automated browsers and agents; nothing can prove a real browser is driven by a person.
+
+**Reveal secrets is a joke, never a leak.** The button opens an "Are you sure?" page with the Turnstile challenge, the same
+click/dwell gate, and a typed confirmation (`REVEAL SECRETS`, case-insensitive). Passing everything shows a funny message
+(`REVEAL_MESSAGES` in `src/decoy.ts`; add entries to rotate). No real or canary value is shown. Each attempt is recorded as
+`reveal_secrets` with `confirmed`, `phrase_ok` and the gate outcome; the typed text itself is never stored.
 
 **Containment is tag-only.** When a canary credential was used *and* the source attempted an operation in the
 fake admin, the issue gets the `contain-recommended` label. Nothing is blocked automatically.
