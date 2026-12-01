@@ -116,6 +116,9 @@ fetch('/admin/verify/confirm',{method:'POST',credentials:'same-origin',headers:{
 /** The phrase a visitor must type before "revealing" anything (compared case-insensitively). */
 export const REVEAL_PHRASE = 'REVEAL SECRETS';
 
+/** Small line under the webhook URL. */
+export const WEBHOOK_NOTE = "Be a good boy and don't spam it. I already have your IP. 😉";
+
 /** What they get instead of secrets. Add more entries to rotate. */
 export const REVEAL_MESSAGES = ['Thanks for the visit. Next time, kiss the firewall goodbye.'];
 
@@ -146,6 +149,7 @@ ${
   o.webhookUrl
     ? `<p style="margin:18px 0 8px;color:rgba(245,255,250,.7)">Got something to say? Tell the admin:</p>
 <code style="display:block;user-select:all;word-break:break-all;text-align:left;background:#16161b;border:1px solid rgba(255,255,255,.1);border-radius:10px;padding:10px 12px;font-size:12px">${esc(o.webhookUrl)}</code>
+<p style="font-size:12px;color:rgba(245,255,250,.6);text-align:left;margin:8px 0 6px">${esc(WEBHOOK_NOTE)}</p>
 <p style="font-size:11px;color:rgba(245,255,250,.4);text-align:left;word-break:break-all">curl -H "Content-Type: application/json" -d '{"content":"hello"}' ${esc(o.webhookUrl)}</p>`
     : ''
 }

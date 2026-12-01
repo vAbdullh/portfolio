@@ -495,6 +495,9 @@ describe('webhook shown under the message', () => {
     expect(html).toContain(`>${HOOK}</code>`);
     expect(html).toContain(`curl -H "Content-Type: application/json"`);
     expect(html.indexOf(NOTE)).toBeLessThan(html.indexOf(HOOK)); // under the message
+    expect(html).toContain("Be a good boy and don&#39;t spam it. I already have your IP.");
+    expect(html.indexOf(HOOK)).toBeLessThan(html.indexOf('Be a good boy')); // the line sits under the url
+    expect(html.indexOf('Be a good boy')).toBeLessThan(html.indexOf('curl -H'));
   });
   it('nothing is shown when no webhook is configured, and there is no relay form or endpoint', async () => {
     const html = await (await reveal()).res.text();
