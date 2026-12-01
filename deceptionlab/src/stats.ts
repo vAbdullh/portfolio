@@ -11,7 +11,7 @@ export async function publicStats(env: Env, now = Date.now()) {
   const [totals, sources, logins, active, sev, paths, uas, hours, recent] = await db.batch([
     db.prepare('SELECT COALESCE(SUM(requests),0) AS requests, COALESCE(SUM(triggers),0) AS triggers FROM hourly'),
     db.prepare('SELECT COUNT(DISTINCT actor) AS n FROM incidents'),
-    db.prepare("SELECT COUNT(*) AS n FROM events WHERE kind IN ('login_attempt') OR (kind='canary_reuse' AND detail LIKE '%admin_login%')"),
+    db.prepare("SELECT COUNT(*) AS n FROM events WHERE kind IN ('login_attempt') OR (kind='canary_reuse' AND detail LIKE '%_login%')"),
     db.prepare('SELECT COUNT(*) AS n FROM incidents WHERE last_seen > ?1').bind(now - 30 * 60_000),
     db.prepare('SELECT severity, COUNT(*) AS n FROM incidents WHERE score >= 5 GROUP BY severity'),
     db.prepare('SELECT path, COUNT(*) AS n FROM events WHERE ts > ?1 GROUP BY path ORDER BY n DESC LIMIT 8').bind(since),

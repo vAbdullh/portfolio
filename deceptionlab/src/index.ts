@@ -10,15 +10,17 @@ import { clean, hmacHex } from './util';
 
 const app = new Hono<{ Bindings: Env }>();
 const MAX_BODY = 4096;
+const NOINDEX = 'noindex, nofollow, noarchive';
 
 // Public, sanitized dashboard (not recorded as honeypot traffic).
 app.get('/lab', (c) =>
   c.html(DASHBOARD_HTML, 200, {
     'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'",
+    'x-robots-tag': NOINDEX,
   }),
 );
 app.get('/lab/stats.json', async (c) =>
-  c.json(await publicStats(c.env), 200, { 'cache-control': 'public, max-age=60' }),
+  c.json(await publicStats(c.env), 200, { 'cache-control': 'public, max-age=60', 'x-robots-tag': NOINDEX }),
 );
 
 // Everything else is a decoy: respond, then record + correlate + sync off the request path.
@@ -33,9 +35,13 @@ app.all('*', async (c) => {
   const sessionToken = await hmacHex(c.env.CANARY_SEED, `session:${actor}`, 16);
 
   let body = '';
-  if (req.method === 'POST') body = (await req.text()).slice(0, MAX_BODY);
+  if (['POST', 'PUT', 'PATCH'].includes(req.method)) body = (await req.text()).slice(0, MAX_BODY);
 
   const hit = handleTrap({ method: req.method, path: url.pathname, headers: req.headers, body, canaries, sessionToken });
+
+  // Access context: where the request claims to come from (sanitized, capped).
+  const referer = req.headers.get('referer');
+  const detail = referer ? { ...(hit.detail ?? {}), ref: clean(referer, 120) } : hit.detail;
 
   const cf = (req as Request & { cf?: { country?: string; asn?: number } }).cf;
   c.executionCtx.waitUntil(
@@ -52,7 +58,7 @@ app.all('*', async (c) => {
           country: cf?.country ?? null,
           asn: cf?.asn ? String(cf.asn) : null,
           kind: hit.kind,
-          detail: hit.detail,
+          detail,
         });
         if (KIND_META[hit.kind].stage > 0) await syncIncident(c.env, id, now);
       } catch (err) {
@@ -60,7 +66,9 @@ app.all('*', async (c) => {
       }
     })(),
   );
-  return hit.res;
+  const out = new Response(hit.res.body, hit.res);
+  out.headers.set('x-robots-tag', NOINDEX);
+  return out;
 });
 
 export default {

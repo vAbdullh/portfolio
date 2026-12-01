@@ -1,11 +1,13 @@
 import {
   INCIDENT_WINDOW_MS,
   type IncidentRow,
+  type Intel,
   type JourneyStep,
   type TimelineEvent,
   issueEligible,
   issueTitle,
   mergeBody,
+  parseKinds,
   renderIssueSection,
 } from './engine';
 import type { Env } from './types';
@@ -27,6 +29,39 @@ function gh(env: Env, method: string, path: string, body?: unknown): Promise<Res
 }
 
 const sevLabel = (s: string) => `severity:${s.toLowerCase()}`;
+const CONTAIN_LABEL = 'contain-recommended';
+
+/** Tag-only containment: a canary was used AND the source tried an operation inside the fake admin. */
+const containRecommended = (inc: IncidentRow) => {
+  const k = parseKinds(inc.kinds);
+  return k.includes('canary_reuse') && k.includes('action_attempt');
+};
+
+/** Collect what the source touched from event details (names only, already sanitized at ingest). */
+async function loadIntel(db: D1Database, id: number): Promise<Intel> {
+  const rows = await db
+    .prepare(
+      `SELECT detail FROM events WHERE incident_id = ?1 AND detail IS NOT NULL
+         AND kind IN ('file_discovery','backup_discovery','canary_reuse','exploration','action_attempt')
+       GROUP BY detail LIMIT 200`,
+    )
+    .bind(id)
+    .all<{ detail: string }>();
+  const sets = { planted: new Set<string>(), canaries: new Set<string>(), pages: new Set<string>(), actions: new Set<string>() };
+  for (const { detail } of rows.results) {
+    try {
+      const d = JSON.parse(detail) as Record<string, unknown>;
+      if (typeof d.planted === 'string') sets.planted.add(d.planted.slice(0, 24));
+      if (typeof d.canary === 'string') sets.canaries.add(d.canary.slice(0, 24));
+      if (typeof d.page === 'string') sets.pages.add(d.page.slice(0, 40));
+      if (typeof d.action === 'string') sets.actions.add(d.action.slice(0, 40));
+    } catch {
+      /* ignore malformed detail */
+    }
+  }
+  const cap = (s: Set<string>) => [...s].slice(0, 20);
+  return { planted: cap(sets.planted), canaries: cap(sets.canaries), pages: cap(sets.pages), actions: cap(sets.actions) };
+}
 
 async function claim(env: Env, id: number, now: number, cond: string): Promise<boolean> {
   const r = await env.DB.prepare(
@@ -58,13 +93,13 @@ export async function syncIncident(env: Env, id: number, now = Date.now()): Prom
   ]);
   const journey = journeyRes.results as unknown as JourneyStep[];
   const timeline = (timelineRes.results as unknown as TimelineEvent[]).reverse();
-  const section = renderIssueSection(inc, journey, timeline);
+  const section = renderIssueSection(inc, journey, timeline, await loadIntel(db, id));
 
   if (creating) {
     const res = await gh(env, 'POST', '/issues', {
       title: issueTitle(inc),
       body: mergeBody(null, section),
-      labels: ['deceptionlab', sevLabel(inc.severity)],
+      labels: ['deceptionlab', sevLabel(inc.severity), ...(containRecommended(inc) ? [CONTAIN_LABEL] : [])],
     });
     if (!res.ok) throw new Error(`issue create failed: ${res.status}`);
     const { number } = (await res.json()) as { number: number };
@@ -76,12 +111,17 @@ export async function syncIncident(env: Env, id: number, now = Date.now()): Prom
     const n = inc.issue_number!;
     const cur = await gh(env, 'GET', `/issues/${n}`);
     if (!cur.ok) throw new Error(`issue read failed: ${cur.status}`);
-    const existing = ((await cur.json()) as { body: string | null }).body;
+    const curIssue = (await cur.json()) as { body: string | null; labels?: { name: string }[] };
+    const existing = curIssue.body;
     const res = await gh(env, 'PATCH', `/issues/${n}`, {
       title: issueTitle(inc),
       body: mergeBody(existing, section),
     });
     if (!res.ok) throw new Error(`issue update failed: ${res.status}`);
+
+    if (containRecommended(inc) && !curIssue.labels?.some((l) => l.name === CONTAIN_LABEL)) {
+      await gh(env, 'POST', `/issues/${n}/labels`, { labels: [CONTAIN_LABEL] });
+    }
 
     if (inc.issue_severity && inc.issue_severity !== inc.severity) {
       await gh(env, 'POST', `/issues/${n}/labels`, { labels: [sevLabel(inc.severity)] });

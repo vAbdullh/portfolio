@@ -10,22 +10,29 @@ export type Kind =
   | 'api_enum'
   | 'backup_discovery'
   | 'ssh_config'
-  | 'canary_reuse';
+  | 'canary_reuse'
+  | 'exploration'
+  | 'action_attempt';
 
 export type Severity = 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
 
-/** stage = position in the planned kill chain (see README); weight = score contribution. */
+/**
+ * stage = position in the kill chain: 1 discovery, 2 authentication, 3 access,
+ * 4 exploration, 5 interaction (stage 6, the incident, is built from these events). weight = score contribution.
+ */
 export const KIND_META: Record<Kind, { stage: number; weight: number; label: string }> = {
   probe: { stage: 0, weight: 1, label: 'Unmapped path probe' },
   file_discovery: { stage: 1, weight: 3, label: 'Decoy credentials file fetched' },
+  backup_discovery: { stage: 1, weight: 5, label: 'Fake database backup fetched' },
+  ssh_config: { stage: 1, weight: 4, label: 'Fake SSH configuration fetched' },
   admin_page: { stage: 2, weight: 2, label: 'Fake admin login page viewed' },
   login_attempt: { stage: 2, weight: 3, label: 'Fake admin login attempted' },
-  dashboard_unauth: { stage: 3, weight: 2, label: 'Fake dashboard requested without session' },
-  dashboard_access: { stage: 3, weight: 4, label: 'Fake dashboard explored' },
+  dashboard_unauth: { stage: 2, weight: 2, label: 'Fake dashboard requested without session' },
+  canary_reuse: { stage: 2, weight: 10, label: 'Canary credential reused' },
+  dashboard_access: { stage: 3, weight: 4, label: 'Fake dashboard reached' },
   api_enum: { stage: 4, weight: 3, label: 'Fake API enumerated' },
-  backup_discovery: { stage: 5, weight: 5, label: 'Fake database backup fetched' },
-  canary_reuse: { stage: 6, weight: 10, label: 'Canary credential reused' },
-  ssh_config: { stage: 7, weight: 4, label: 'Fake SSH configuration fetched' },
+  exploration: { stage: 4, weight: 2, label: 'Fake admin area explored' },
+  action_attempt: { stage: 5, weight: 6, label: 'Operation attempted in fake admin' },
 };
 
 export interface IncidentRow {
@@ -73,6 +80,7 @@ export function severityFor(score: number, kinds: Kind[]): Severity {
 }
 
 export function classify(kinds: Kind[]): string {
+  if (kinds.includes('action_attempt')) return 'Post-authentication abuse of decoy admin';
   if (kinds.includes('canary_reuse')) return 'Canary credential reuse';
   if (kinds.includes('login_attempt')) return 'Credential guessing against decoy admin';
   if (kinds.filter((k) => k !== 'probe').length >= 3) return 'Multi-stage reconnaissance';
@@ -82,6 +90,31 @@ export function classify(kinds: Kind[]): string {
 /** An incident is "correlated" once it has score AND at least one real honeypot trigger. */
 export function issueEligible(inc: Pick<IncidentRow, 'score' | 'kinds'>, minScore: number): boolean {
   return inc.score >= minScore && parseKinds(inc.kinds).some((k) => k !== 'probe');
+}
+
+/** What the source touched inside the fake admin, gathered from event details. */
+export interface Intel {
+  planted: string[]; // canary ids of decoy files that were fetched
+  canaries: string[]; // canary ids that were reused to authenticate
+  pages: string[];
+  actions: string[];
+}
+export const NO_INTEL: Intel = { planted: [], canaries: [], pages: [], actions: [] };
+
+/** Heuristic read of what the source is after; a guess, labelled as such in the issue. */
+export function inferObjective(intel: Intel, kinds: Kind[]): string[] {
+  const out: string[] = [];
+  const has = (a: string) => intel.actions.includes(a);
+  const saw = (p: string) => intel.pages.some((x) => x === p || x === `api:${p}`);
+  if (has('create_account') || has('modify_settings') || has('upload_file')) out.push('Persistence / privilege change');
+  if (has('export_data') || has('download_backup')) out.push('Data theft');
+  if (has('reveal_secrets')) out.push('Credential harvesting');
+  if (!out.length && (saw('messages') || saw('users'))) out.push('Personal data discovery');
+  if (!out.length && (saw('backups') || saw('secrets'))) out.push('Backup / secret hunting');
+  if (!out.length && kinds.includes('canary_reuse')) out.push('Account takeover');
+  if (!out.length && kinds.some((k) => k === 'file_discovery' || k === 'backup_discovery' || k === 'ssh_config'))
+    out.push('Reconnaissance');
+  return out;
 }
 
 export const incidentRef = (id: number) => `HP-${id}`;
@@ -98,6 +131,7 @@ export function renderIssueSection(
   inc: IncidentRow,
   journey: JourneyStep[],
   timeline: TimelineEvent[],
+  intel: Intel = NO_INTEL,
 ): string {
   const lines: string[] = [];
   lines.push(BEGIN);
@@ -114,6 +148,12 @@ export function renderIssueSection(
   lines.push(`| Source (HMAC id) | ${mdCode(inc.actor.slice(0, 12))} |`);
   lines.push(`| Country / ASN | ${mdCode(inc.country ?? '?', 8)} / ${mdCode(inc.asn ?? '?', 12)} |`);
   lines.push(`| User-Agent | ${mdCode(inc.ua ?? '-', 160)} |`);
+  if (intel.planted.length) lines.push(`| Decoy files read | ${mdCode(intel.planted.join(', '), 80)} |`);
+  if (intel.canaries.length) lines.push(`| Canary credential used | ${mdCode(intel.canaries.join(', '), 80)} |`);
+  if (intel.pages.length) lines.push(`| Pages explored | ${mdCode(intel.pages.join(', '), 160)} |`);
+  if (intel.actions.length) lines.push(`| Actions attempted | ${mdCode(intel.actions.join(', '), 160)} |`);
+  const objective = inferObjective(intel, parseKinds(inc.kinds));
+  if (objective.length) lines.push(`| Likely objective (heuristic) | ${mdCode(objective.join(', '), 120)} |`);
   lines.push('');
   lines.push('### Attack journey');
   lines.push('');

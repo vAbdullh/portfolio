@@ -1,31 +1,17 @@
+import {
+  CANARY_API,
+  CANARY_BACKUP,
+  CANARY_ENV,
+  CANARY_PASSWORDS,
+  type Canaries,
+  canaryForPassword,
+} from './canaries';
+import { PAGE_NAMES, adminPage, datasetFor, page } from './decoy';
 import type { Kind } from './engine';
-import { esc, hmacHex, normalizePath } from './util';
+import { clean, esc, normalizePath } from './util';
 
-/** Synthetic, deployment-unique decoys. Derived at runtime so no secret-looking strings live in git. */
-export interface Canaries {
-  user: string;
-  password: string;
-  apiKey: string;
-  dbPassword: string;
-  awsKeyId: string;
-  awsSecret: string;
-}
-
-let cached: { seed: string; value: Canaries } | undefined;
-export async function deriveCanaries(seed: string): Promise<Canaries> {
-  if (cached?.seed === seed) return cached.value;
-  const h = (label: string, n: number) => hmacHex(seed, `canary:${label}`, 32).then((x) => x.slice(0, n));
-  const value: Canaries = {
-    user: 'svc_admin',
-    password: 'Nc-' + (await h('password', 12)),
-    apiKey: 'dlk_live_' + (await h('api', 32)),
-    dbPassword: await h('db', 20),
-    awsKeyId: 'AKIA' + (await h('awsid', 16)).toUpperCase(),
-    awsSecret: await h('awssecret', 40),
-  };
-  cached = { seed, value };
-  return value;
-}
+export { deriveCanaries } from './canaries';
+export type { Canaries } from './canaries';
 
 export interface TrapContext {
   method: string;
@@ -36,18 +22,23 @@ export interface TrapContext {
   sessionToken: string; // per-actor decoy session cookie value
 }
 
+export type Detail = Record<string, string | number | boolean>;
+
 export interface TrapHit {
   kind: Kind;
-  detail?: Record<string, string | number | boolean>;
+  detail?: Detail;
   res: Response;
 }
 
 const NOSTORE = { 'cache-control': 'no-store' };
 const text = (body: string, status = 200, type = 'text/plain; charset=utf-8', extra: HeadersInit = {}) =>
   new Response(body, { status, headers: { 'content-type': type, ...NOSTORE, ...extra } });
-const json = (data: unknown, status = 200) => text(JSON.stringify(data), status, 'application/json');
+const json = (data: unknown, status = 200, extra: HeadersInit = {}) =>
+  text(JSON.stringify(data), status, 'application/json', extra);
 const html = (body: string, status = 200, extra: HeadersInit = {}) =>
   text(body, status, 'text/html; charset=utf-8', extra);
+const redirect = (to: string, extra: HeadersInit = {}) =>
+  new Response(null, { status: 302, headers: { location: to, ...NOSTORE, ...extra } });
 
 const LOGIN_PATHS = new Set([
   '/admin',
@@ -59,6 +50,7 @@ const LOGIN_PATHS = new Set([
   '/login',
   '/phpmyadmin',
 ]);
+const JSON_LOGIN_PATHS = new Set(['/api/auth/login', '/api/login', '/api/v1/auth/login']);
 const CRED_FILES = new Set([
   '/.env',
   '/.env.local',
@@ -79,37 +71,53 @@ const BACKUP_FILES = new Set([
 ]);
 const SSH_FILES = new Set(['/.ssh/config', '/ssh_config', '/.ssh/authorized_keys']);
 
+/** Which canary was planted in this file (null if none). */
+function plantedIn(path: string): string | null {
+  if (path === '/passwords.env') return CANARY_PASSWORDS;
+  if (path === '/.aws/credentials' || path === '/.git/config') return null;
+  return CANARY_ENV;
+}
+
 function credsFor(path: string, c: Canaries): string {
   if (path === '/.aws/credentials')
     return `[default]\naws_access_key_id = ${c.awsKeyId}\naws_secret_access_key = ${c.awsSecret}\nregion = eu-west-1\n`;
   if (path === '/.git/config')
-    return `[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n[remote "origin"]\n\turl = https://git.novacore.invalid/internal/admin-portal.git\n[branch "main"]\n\tremote = origin\n\tmerge = refs/heads/main\n`;
+    return `[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n[remote "origin"]\n\turl = https://git.folio-cms.invalid/internal/folio-admin.git\n[branch "main"]\n\tremote = origin\n\tmerge = refs/heads/main\n`;
+  if (path === '/passwords.env')
+    return [
+      '# Folio CMS - root bootstrap credentials (do not commit)',
+      `ROOT_ADMIN_EMAIL=${c.user}`,
+      `ROOT_ADMIN_PASSWORD=${c.passwords[CANARY_PASSWORDS]}`,
+      '',
+    ].join('\n');
   return [
-    '# NovaCore admin portal - production',
+    '# Folio CMS admin - production',
     'APP_ENV=production',
     'DB_HOST=10.0.4.12',
-    'DB_NAME=novacore',
-    'DB_USER=novacore_app',
+    'DB_NAME=folio',
+    'DB_USER=folio_app',
     `DB_PASSWORD=${c.dbPassword}`,
-    `ADMIN_USER=${c.user}`,
-    `ADMIN_PASSWORD=${c.password}`,
+    `ADMIN_EMAIL=${c.user}`,
+    `ADMIN_PASSWORD=${c.passwords[CANARY_ENV]}`,
+    `JWT_SECRET=${c.jwtSecret}`,
     `API_KEY=${c.apiKey}`,
     '',
   ].join('\n');
 }
 
-const BACKUP_SQL = `-- NovaCore backup (synthetic data)
-CREATE TABLE users (id INT, email TEXT, role TEXT);
-INSERT INTO users VALUES (1,'alice@example.invalid','admin');
-INSERT INTO users VALUES (2,'bob@example.invalid','editor');
-INSERT INTO users VALUES (3,'carol@example.invalid','viewer');
+const backupSql = (c: Canaries) => `-- Folio CMS backup (synthetic data)
+CREATE TABLE admin_users (id INT, email TEXT, initial_password TEXT);
+INSERT INTO admin_users VALUES (1,'${c.user}','${c.passwords[CANARY_BACKUP]}');
+CREATE TABLE messages (id INT, sender TEXT, subject TEXT);
+INSERT INTO messages VALUES (31,'alice@example.invalid','Collaboration request');
+INSERT INTO messages VALUES (32,'bob@example.invalid','Invoice 2041');
 `;
 
 const SSH_CONFIG = `Host bastion
-  HostName bastion.novacore.invalid
+  HostName bastion.folio-cms.invalid
   User deploy
   Port 2222
-  IdentityFile ~/.ssh/novacore_deploy
+  IdentityFile ~/.ssh/folio_deploy
 
 Host db-primary
   HostName 10.0.4.12
@@ -117,28 +125,13 @@ Host db-primary
   ProxyJump bastion
 `;
 
-const page = (title: string, body: string) =>
-  `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title>
-<style>body{font-family:system-ui,sans-serif;background:#f3f4f6;margin:0;color:#111}main{max-width:720px;margin:48px auto;padding:0 16px}
-.card{background:#fff;border:1px solid #d1d5db;border-radius:8px;padding:24px}input,button{display:block;width:100%;padding:10px;margin:8px 0;box-sizing:border-box}
-button{background:#1d4ed8;color:#fff;border:0;border-radius:6px}table{width:100%;border-collapse:collapse}td,th{border-bottom:1px solid #e5e7eb;padding:6px;text-align:left}</style></head>
-<body><main>${body}</main></body></html>`;
-
 const LOGIN_HTML = (err = '') =>
   page(
-    'NovaCore Admin',
-    `<div class="card"><h2>NovaCore Admin</h2>${err ? `<p style="color:#b91c1c">${esc(err)}</p>` : ''}
-<form method="post" action="/admin/login"><input name="username" placeholder="Username" autocomplete="off">
+    'Folio CMS Admin',
+    `<div class="card"><h2>Folio CMS Admin</h2>${err ? `<p style="color:#b91c1c">${esc(err)}</p>` : ''}
+<form method="post" action="/admin/login"><input name="username" placeholder="Email" autocomplete="off">
 <input name="password" type="password" placeholder="Password"><button>Sign in</button></form></div>`,
   );
-
-const DASHBOARD_HTML = page(
-  'NovaCore Admin - Dashboard',
-  `<div class="card"><h2>Dashboard</h2><p>Active users: 1,284 &middot; Open tickets: 17</p>
-<table><tr><th>User</th><th>Role</th></tr><tr><td>alice@example.invalid</td><td>admin</td></tr>
-<tr><td>bob@example.invalid</td><td>editor</td></tr></table>
-<p><a href="/backup.sql">Download latest DB backup</a> &middot; <a href="/api/v1/users">API (v1)</a></p></div>`,
-);
 
 function parseForm(body: string): URLSearchParams {
   try {
@@ -153,59 +146,177 @@ export function hasSession(headers: Headers, token: string): boolean {
   return cookie.split(';').some((p) => p.trim() === `dl_sess=${token}`);
 }
 
+/** Names of submitted fields only: values (which may be real secrets) are never kept. */
+function fieldNames(body: string): string {
+  let names: string[] = [];
+  const t = body.trim();
+  if (t.startsWith('{')) {
+    try {
+      names = Object.keys(JSON.parse(t));
+    } catch {
+      /* ignore */
+    }
+  } else if (t) {
+    names = [...new Set([...parseForm(t).keys()])];
+  }
+  return clean(names.slice(0, 12).join(','), 120);
+}
+
+type LoginMethod = 'form' | 'json' | 'basic';
+
+function attemptLogin(ctx: TrapContext, user: string, pass: string, method: LoginMethod): { hit: TrapHit; ok: boolean } {
+  const c = ctx.canaries;
+  const canary = canaryForPassword(c, pass);
+  const via = method === 'form' ? 'admin_login' : `${method}_login`;
+  const cookie = `dl_sess=${ctx.sessionToken}; Path=/; HttpOnly; Secure; SameSite=Lax`;
+
+  if (canary && user.toLowerCase() === c.user) {
+    // Credentials only ever exposed by a decoy file: strongest signal we have. Grant the fake session.
+    const res =
+      method === 'json'
+        ? json({ ok: true, redirect: '/admin/dashboard' }, 200, { 'set-cookie': cookie })
+        : redirect('/admin/dashboard', { 'set-cookie': cookie });
+    return { ok: true, hit: { kind: 'canary_reuse', detail: { via, method, canary, user: clean(user, 64) }, res } };
+  }
+
+  const fail =
+    method === 'json'
+      ? json({ error: 'invalid credentials' }, 401)
+      : method === 'basic'
+        ? text('Unauthorized', 401, 'text/plain; charset=utf-8', { 'www-authenticate': 'Basic realm="Admin"' })
+        : html(LOGIN_HTML('Invalid email or password.'), 401);
+
+  if (canary) {
+    // A planted password with the wrong username is still proof the leaked file was read.
+    return { ok: false, hit: { kind: 'canary_reuse', detail: { via, method, canary, user: clean(user, 64), user_mismatch: true }, res: fail } };
+  }
+  // Password is never stored (humans mistype real ones); only its length.
+  return { ok: false, hit: { kind: 'login_attempt', detail: { via, method, user: clean(user, 64), pass_len: pass.length }, res: fail } };
+}
+
+function basicCreds(headers: Headers): { user: string; pass: string } | null {
+  const m = /^basic\s+(.+)$/i.exec(headers.get('authorization') ?? '');
+  if (!m) return null;
+  try {
+    const raw = atob(m[1]);
+    const i = raw.indexOf(':');
+    return i < 0 ? null : { user: raw.slice(0, i), pass: raw.slice(i + 1) };
+  } catch {
+    return null;
+  }
+}
+
+/** Stage 5: attempted operations. Nothing real happens; we only note what was tried. */
+export function actionFor(method: string, p: string): string | null {
+  const write = method !== 'GET' && method !== 'HEAD';
+  if (/^\/(admin|api\/v1)\/export/.test(p)) return 'export_data';
+  if (p.startsWith('/admin/backups/download')) return 'download_backup';
+  if (write && p.startsWith('/admin/backups/restore')) return 'restore_backup';
+  if (p.startsWith('/admin/secrets/reveal')) return 'reveal_secrets';
+  if (write && /^\/(admin|api\/v1)\/users(\/new)?$/.test(p)) return 'create_account';
+  if (write && /^\/(admin|api\/v1)\/settings/.test(p)) return 'modify_settings';
+  if (write && /^\/(admin|api\/v1)\/upload/.test(p)) return 'upload_file';
+  if (write && (p.startsWith('/admin/') || p.startsWith('/api/v1/'))) return 'other_write';
+  return null;
+}
+
+function actionHit(action: string, ctx: TrapContext, extra: Detail = {}): TrapHit {
+  const c = ctx.canaries;
+  const fields = fieldNames(ctx.body);
+  const detail: Detail = { action, ...extra, ...(fields ? { fields } : {}) };
+  const wantsJson = ctx.path.startsWith('/api/') || ctx.headers.get('accept')?.includes('json');
+  let res: Response;
+  switch (action) {
+    case 'export_data':
+      res = text('id,email,role\n1,' + c.user + ',root\n2,editor@example.invalid,editor\n3,guest@example.invalid,viewer\n', 200, 'text/csv');
+      break;
+    case 'download_backup':
+      res = text(backupSql(c), 200, 'application/sql');
+      break;
+    case 'restore_backup':
+      res = json({ status: 'queued' }, 202);
+      break;
+    case 'create_account':
+      res = json({ id: 4, status: 'created' }, 201);
+      break;
+    case 'reveal_secrets':
+      res = json({ API_KEY: c.apiKey, JWT_SECRET: c.jwtSecret, SMTP_PASSWORD: c.dbPassword });
+      break;
+    case 'upload_file':
+      res = json({ ok: true, path: '/uploads/file.bin' });
+      break;
+    default:
+      res = wantsJson ? json({ ok: true }) : html(page('Folio CMS', '<div class="card"><p>Saved.</p></div>'));
+  }
+  return { kind: 'action_attempt', detail, res };
+}
+
 export function handleTrap(ctx: TrapContext): TrapHit {
   const p = normalizePath(ctx.path);
   const { canaries: c } = ctx;
+  const authed = hasSession(ctx.headers, ctx.sessionToken);
+
+  // Stage 2: authentication (form, JSON API, or HTTP Basic).
+  if (JSON_LOGIN_PATHS.has(p)) {
+    if (ctx.method !== 'POST') return { kind: 'api_enum', res: json({ error: 'method not allowed' }, 405) };
+    let user = '';
+    let pass = '';
+    try {
+      const b = JSON.parse(ctx.body) as Record<string, unknown>;
+      user = String(b.email ?? b.username ?? b.user ?? '');
+      pass = String(b.password ?? '');
+    } catch {
+      /* malformed body is just a failed attempt */
+    }
+    return attemptLogin(ctx, user, pass, 'json').hit;
+  }
 
   if (LOGIN_PATHS.has(p)) {
     if (ctx.method === 'POST') {
       const form = parseForm(ctx.body);
-      const user = form.get('username') ?? '';
-      const pass = form.get('password') ?? '';
-      if (user === c.user && pass === c.password) {
-        // The attacker used credentials only ever exposed by the decoy file: strongest signal we have.
-        return {
-          kind: 'canary_reuse',
-          detail: { via: 'admin_login', user },
-          res: new Response(null, {
-            status: 302,
-            headers: {
-              location: '/admin/dashboard',
-              'set-cookie': `dl_sess=${ctx.sessionToken}; Path=/; HttpOnly; Secure; SameSite=Lax`,
-              ...NOSTORE,
-            },
-          }),
-        };
-      }
-      return {
-        kind: 'login_attempt',
-        // Password is never stored (humans mistype real ones); only its length.
-        detail: { user: user.slice(0, 64), pass_len: pass.length },
-        res: html(LOGIN_HTML('Invalid username or password.'), 401),
-      };
+      return attemptLogin(ctx, form.get('username') ?? form.get('email') ?? '', form.get('password') ?? '', 'form').hit;
     }
     return { kind: 'admin_page', res: html(LOGIN_HTML()) };
   }
 
+  // Stages 3-5: the fake admin environment (needs the decoy session).
   if (p.startsWith('/admin/')) {
-    if (hasSession(ctx.headers, ctx.sessionToken)) return { kind: 'dashboard_access', res: html(DASHBOARD_HTML) };
-    return { kind: 'dashboard_unauth', res: new Response(null, { status: 302, headers: { location: '/admin/login', ...NOSTORE } }) };
+    if (!authed) {
+      const basic = basicCreds(ctx.headers);
+      if (basic) return attemptLogin(ctx, basic.user, basic.pass, 'basic').hit;
+      return { kind: 'dashboard_unauth', res: redirect('/admin/login') };
+    }
+    const action = actionFor(ctx.method, p);
+    if (action) return actionHit(action, ctx);
+    const name = p.slice('/admin/'.length).split('/')[0];
+    if (name === 'dashboard') return { kind: 'dashboard_access', res: html(adminPage('dashboard', c)) };
+    if ((PAGE_NAMES as readonly string[]).includes(name))
+      return { kind: 'exploration', detail: { page: name }, res: html(adminPage(name, c)) };
+    return { kind: 'exploration', detail: { page: clean(name, 40) }, res: html(page('Not found', '<p>Not found</p>'), 404) };
   }
 
-  if (CRED_FILES.has(p)) return { kind: 'file_discovery', detail: { file: p }, res: text(credsFor(p, c)) };
-  if (BACKUP_FILES.has(p)) return { kind: 'backup_discovery', res: text(BACKUP_SQL, 200, 'application/sql') };
+  // Stage 1: discovery.
+  if (CRED_FILES.has(p)) {
+    const planted = plantedIn(p);
+    return { kind: 'file_discovery', detail: { file: p, ...(planted ? { planted } : {}) }, res: text(credsFor(p, c)) };
+  }
+  if (BACKUP_FILES.has(p))
+    return { kind: 'backup_discovery', detail: { file: p, planted: CANARY_BACKUP }, res: text(backupSql(c), 200, 'application/sql') };
   if (SSH_FILES.has(p)) return { kind: 'ssh_config', res: text(SSH_CONFIG) };
 
+  // API: reused canary key, an existing decoy session, or plain enumeration.
   if (p.startsWith('/api/') || p === '/graphql') {
     const auth = ctx.headers.get('authorization') ?? '';
     const key = ctx.headers.get('x-api-key') ?? auth.replace(/^bearer\s+/i, '');
-    if (key === c.apiKey) {
-      const data = p.endsWith('/users')
-        ? [{ id: 1, email: 'alice@example.invalid', role: 'admin' }, { id: 2, email: 'bob@example.invalid', role: 'editor' }]
-        : p.endsWith('/config')
-          ? { env: 'production', features: ['export', 'sso'] }
-          : [];
-      return { kind: 'canary_reuse', detail: { via: 'api_key', endpoint: p.slice(0, 80) }, res: json({ data }) };
+    const name = p.replace(/^\/api(\/v1)?\//, '').split('/')[0];
+    const keyed = key === c.apiKey;
+    if (keyed || authed) {
+      const action = actionFor(ctx.method, p);
+      const via: Detail = keyed ? { via: 'api_key', canary: CANARY_API } : {};
+      if (action) return actionHit(action, ctx, via);
+      if (keyed)
+        return { kind: 'canary_reuse', detail: { ...via, endpoint: clean(p, 80) }, res: json({ data: datasetFor(name, c) }) };
+      return { kind: 'exploration', detail: { page: 'api:' + clean(name, 30) }, res: json({ data: datasetFor(name, c) }) };
     }
     return { kind: 'api_enum', res: json({ error: 'missing or invalid api key' }, 401) };
   }
