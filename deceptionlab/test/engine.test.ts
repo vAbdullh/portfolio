@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { BEGIN, END, classify, inferObjective, issueEligible, mergeBody, renderIssueSection, severityFor, type IncidentRow } from '../src/engine';
 import { actionFor, deriveCanaries, handleTrap, isTrapPath, type TrapContext } from '../src/traps';
 import { MIN_DWELL_MS, checkGate, formToken } from '../src/gate';
+import { MAX_MESSAGE, sanitizeVisitorMessage, sendToDiscord, webhookConfigured } from '../src/relay';
 import { preCookieValue, sessionCookieValue, verifyPre, verifySession } from '../src/session';
 import { hmacHex, mdCode, normalizePath } from '../src/util';
 
@@ -469,5 +470,93 @@ describe('pre-session cookie', () => {
     expect(await verifySession('seed', `dl_pre=${v}`)).toBeNull();
     // and the real session is not a pre cookie
     expect(await verifyPre('seed', `dl_pre=${await sessionCookieValue('seed', actor)}`, now)).toBeNull();
+  });
+});
+
+describe('visitor message relay', () => {
+  const HOOK = 'https://discord.com/api/webhooks/123456789012345678/abcDEF-_ghi';
+  const NOTE = 'Thanks for the visit. Next time, kiss the firewall goodbye.';
+  const realFetch = globalThis.fetch;
+  afterEach(() => { globalThis.fetch = realFetch; });
+  const OK = { ok: true, reasons: [] as string[] };
+  const authed = { cookie: 'dl_sess=tok' };
+  const send = async (message: string, extra: Partial<TrapContext> = {}) => {
+    const canaries = await deriveCanaries('seed');
+    const body = new URLSearchParams({ message, website: '', t: 'x', ck: '1.2000' }).toString();
+    return handleTrap({ method: 'POST', path: '/admin/secrets/message', headers: new Headers(authed), body, canaries, sessionToken: 'tok', authed: true, gate: OK, canMessage: true, messageQuotaOk: true, ...extra });
+  };
+
+  it('sanitises: no pings are neutralised by the sender, links defanged, code fences and bidi/control chars removed, length capped', () => {
+    expect(sanitizeVisitorMessage('visit https://evil.test and HTTP://x.test')).toBe('visit hxxps://evil.test and hxxp://x.test');
+    expect(sanitizeVisitorMessage('```@everyone``` `x`')).toBe("'''@everyone''' 'x'");
+    expect(sanitizeVisitorMessage('a‮b\u0007c\r\n\n\n\n\nd')).toBe('abc\n\nd');
+    expect(sanitizeVisitorMessage('   ')).toBe('');
+    expect([...sanitizeVisitorMessage('é'.repeat(1000))].length).toBe(MAX_MESSAGE);
+    expect(sanitizeVisitorMessage('مرحبا 👋')).toBe('مرحبا 👋'); // real text is kept
+  });
+  it('only accepts a real discord webhook url', () => {
+    expect(webhookConfigured({ DISCORD_WEBHOOK_URL: HOOK })).toBe(true);
+    for (const bad of [undefined, '', 'http://discord.com/api/webhooks/1/a', 'https://evil.test/api/webhooks/1/a', 'https://discord.com.evil.test/api/webhooks/1/a', 'https://discord.com/api/webhooks/x/a'])
+      expect(webhookConfigured({ DISCORD_WEBHOOK_URL: bad })).toBe(false);
+  });
+  it('sends a code-blocked message with no pings, no embeds and NO IP', async () => {
+    let seen: { url: string; body: any } | undefined;
+    globalThis.fetch = (async (url: string, init: RequestInit) => { seen = { url, body: JSON.parse(String(init.body)) }; return new Response(null, { status: 204 }); }) as typeof fetch;
+    const db = { prepare: () => ({ bind: () => ({ first: async () => ({ severity: 'CRITICAL', country: 'SA' }) }) }) } as any;
+    expect(await sendToDiscord({ DISCORD_WEBHOOK_URL: HOOK, DB: db }, 59, 'hello admin')).toBe(true);
+    expect(seen!.url).toBe(HOOK);
+    expect(seen!.body.allowed_mentions).toEqual({ parse: [] });
+    expect(seen!.body.flags).toBe(4);
+    expect(seen!.body.content).toContain('HP-59 · CRITICAL · SA');
+    expect(seen!.body.content).toContain('```\nhello admin\n```');
+    expect(JSON.stringify(seen!.body)).not.toMatch(/\d+\.\d+\.\d+\.\d+/);
+  });
+  it('send failures never throw and an unset webhook sends nothing', async () => {
+    globalThis.fetch = (async () => { throw new Error('down'); }) as typeof fetch;
+    const db = { prepare: () => ({ bind: () => ({ first: async () => null }) }) } as any;
+    expect(await sendToDiscord({ DISCORD_WEBHOOK_URL: HOOK, DB: db }, 1, 'x')).toBe(false);
+    let called = false;
+    globalThis.fetch = (async () => { called = true; return new Response(null, { status: 204 }); }) as typeof fetch;
+    expect(await sendToDiscord({ DB: db }, 1, 'x')).toBe(false);
+    expect(called).toBe(false);
+  });
+
+  it('the form is offered only once the webhook exists', async () => {
+    const canaries = await deriveCanaries('seed');
+    const form = new URLSearchParams({ confirm: 'REVEAL SECRETS', website: '', t: 'x', ck: '1.2000' }).toString();
+    const ctx = { method: 'POST', path: '/admin/secrets/reveal', headers: new Headers(authed), body: form, canaries, sessionToken: 'tok', authed: true, gate: OK };
+    const off = await handleTrap({ ...ctx, canMessage: false }).res.text();
+    expect(off).toContain(NOTE);
+    expect(off).not.toContain('Tell the admin');
+    const on = await handleTrap({ ...ctx, canMessage: true, formToken: 'ft' }).res.text();
+    expect(on).toContain('Got something to say? Tell the admin.');
+    expect(on).toContain('action="/admin/secrets/message"');
+    expect(on).toContain('maxlength="300"');
+  });
+  it('a gated message is relayed (sanitised), recorded by length only, and the page confirms', async () => {
+    const hit = await send('hello https://x.test `hi`');
+    expect(hit.kind).toBe('message_sent');
+    expect(hit.relay).toBe("hello hxxps://x.test 'hi'");
+    expect(hit.detail).toEqual({ action: 'send_message', msg_len: "hello hxxps://x.test 'hi'".length });
+    expect(JSON.stringify(hit.detail)).not.toContain('hello');
+    expect(await hit.res.text()).toContain('Message sent.');
+  });
+  it('failed gate, quota exhausted, empty text, wrong method or webhook off: nothing is relayed', async () => {
+    const bad = await send('hi', { gate: { ok: false, reasons: ['dwell'] } });
+    expect(bad.relay).toBeUndefined();
+    expect(bad.res.status).toBe(403);
+    expect(bad.detail).toEqual({ step: 'message_failed', reasons: 'dwell' });
+    const limit = await send('hi', { messageQuotaOk: false });
+    expect(limit.relay).toBeUndefined();
+    expect(limit.res.status).toBe(429);
+    const empty = await send('   ');
+    expect(empty.relay).toBeUndefined();
+    expect(empty.res.status).toBe(400);
+    const off = await send('hi', { canMessage: false });
+    expect(off.relay).toBeUndefined();
+    expect(off.res.status).toBe(404);
+    const noSession = await send('hi', { authed: false });
+    expect(noSession.kind).toBe('dashboard_unauth');
+    expect(noSession.relay).toBeUndefined();
   });
 });

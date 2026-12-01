@@ -12,6 +12,7 @@ export type Kind =
   | 'ssh_config'
   | 'canary_reuse'
   | 'human_check'
+  | 'message_sent'
   | 'exploration'
   | 'action_attempt';
 
@@ -35,6 +36,7 @@ export const KIND_META: Record<Kind, { stage: number; weight: number; label: str
   api_enum: { stage: 4, weight: 3, label: 'Fake API enumerated' },
   exploration: { stage: 4, weight: 2, label: 'Fake admin area explored' },
   action_attempt: { stage: 5, weight: 6, label: 'Operation attempted in fake admin' },
+  message_sent: { stage: 5, weight: 1, label: 'Message left for the admin' },
 };
 
 export interface IncidentRow {

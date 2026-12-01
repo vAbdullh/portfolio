@@ -42,7 +42,7 @@ async function loadIntel(db: D1Database, id: number): Promise<Intel> {
   const rows = await db
     .prepare(
       `SELECT detail FROM events WHERE incident_id = ?1 AND detail IS NOT NULL
-         AND kind IN ('file_discovery','backup_discovery','canary_reuse','login_attempt','human_check','exploration','action_attempt')
+         AND kind IN ('file_discovery','backup_discovery','canary_reuse','login_attempt','human_check','message_sent','exploration','action_attempt')
        GROUP BY detail LIMIT 200`,
     )
     .bind(id)

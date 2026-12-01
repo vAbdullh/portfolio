@@ -1,6 +1,7 @@
 import { CANARY_CREDS, type Canaries, canaryForPassword } from './canaries';
 import { PAGE_NAMES, PROJECTS, REVEAL_MESSAGES, REVEAL_PHRASE, adminPage, datasetFor, loginPage, page, revealConfirmPage, revealResultPage, verifyPage } from './decoy';
 import type { Gate } from './gate';
+import { sanitizeVisitorMessage } from './relay';
 import type { Kind } from './engine';
 import { clean, normalizePath } from './util';
 
@@ -20,6 +21,8 @@ export interface TrapContext {
   formToken?: string; // signed page-render timestamp embedded in forms
   siteKey?: string; // Turnstile site key
   gate?: Gate; // human-gate verdict for a login / device-trust POST, computed in index.ts
+  canMessage?: boolean; // the Discord webhook secret exists, so the message form is offered
+  messageQuotaOk?: boolean; // computed in index.ts for the message POST
 }
 
 export type Detail = Record<string, string | number | boolean>;
@@ -28,6 +31,7 @@ export interface TrapHit {
   kind: Kind;
   detail?: Detail;
   res: Response;
+  relay?: string; // sanitised visitor message for index.ts to forward to Discord
 }
 
 const NOSTORE = { 'cache-control': 'no-store' };
@@ -309,6 +313,22 @@ export function handleTrap(ctx: TrapContext): TrapHit {
       if (basic) return attemptLogin(ctx, basic.user, basic.pass, 'basic').hit;
       return { kind: 'dashboard_unauth', res: redirect('/admin/login') };
     }
+    // Optional message for the admin (relayed to Discord by index.ts). Same human gate, a few per visitor.
+    if (p === '/admin/secrets/message') {
+      const note = REVEAL_MESSAGES[0];
+      const opts = { formToken: ctx.formToken, canSend: ctx.canMessage };
+      if (ctx.method !== 'POST' || !ctx.canMessage)
+        return { kind: 'exploration', detail: { page: 'secrets/message' }, res: html(page('Not found', '<div class="box"><p>Not found</p></div>'), 404) };
+      const g: Gate = ctx.gate ?? { ok: false, reasons: ['token'] };
+      if (!g.ok)
+        return { kind: 'human_check', detail: { step: 'message_failed', reasons: g.reasons.join(',') }, res: html(revealResultPage(note, { ...opts, err: 'Verification failed. Please try again.' }), 403) };
+      if (ctx.messageQuotaOk === false)
+        return { kind: 'human_check', detail: { step: 'message_limit' }, res: html(revealResultPage(note, { sent: true }), 429) };
+      const text = sanitizeVisitorMessage(parseForm(ctx.body).get('message') ?? '');
+      if (!text) return { kind: 'human_check', detail: { step: 'message_empty' }, res: html(revealResultPage(note, { ...opts, err: 'Write something first.' }), 400) };
+      return { kind: 'message_sent', detail: { action: 'send_message', msg_len: text.length }, relay: text, res: html(revealResultPage(note, { sent: true })) };
+    }
+
     // "Reveal secrets": confirmation page, human gate and a typed phrase; the reward is a joke, never a value.
     if (p === '/admin/secrets/reveal') {
       const opts = { formToken: ctx.formToken, siteKey: ctx.siteKey };
@@ -327,7 +347,7 @@ export function handleTrap(ctx: TrapContext): TrapHit {
       if (!g.ok) return { kind: 'action_attempt', detail, res: html(revealConfirmPage({ ...opts, err: 'Verification failed. Please try again.' }), 403) };
       if (!typed) return { kind: 'action_attempt', detail, res: html(revealConfirmPage({ ...opts, err: 'The text does not match. Please try again.' }), 400) };
       const message = REVEAL_MESSAGES[Math.floor(Math.random() * REVEAL_MESSAGES.length)];
-      return { kind: 'action_attempt', detail, res: html(revealResultPage(message)) };
+      return { kind: 'action_attempt', detail, res: html(revealResultPage(message, { formToken: ctx.formToken, canSend: ctx.canMessage })) };
     }
     const action = actionFor(ctx.method, p);
     if (action) return actionHit(action, ctx);
