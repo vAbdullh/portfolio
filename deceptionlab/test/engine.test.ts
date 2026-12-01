@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { BEGIN, END, classify, inferObjective, issueEligible, mergeBody, renderIssueSection, severityFor, type IncidentRow } from '../src/engine';
 import { actionFor, deriveCanaries, handleTrap } from '../src/traps';
-import { mdCode, normalizePath } from '../src/util';
+import { sessionCookieValue, verifySession } from '../src/session';
+import { hmacHex, mdCode, normalizePath } from '../src/util';
 
 const inc = (o: Partial<IncidentRow> = {}): IncidentRow => ({
   id: 104, actor: 'abcdef0123456789', first_seen: 0, last_seen: 1000, score: 15, severity: 'HIGH',
@@ -79,7 +80,7 @@ describe('traps', () => {
   const SEED = 'seed';
   const run = async (method: string, path: string, headers: Record<string, string> = {}, body = '') => {
     const canaries = await deriveCanaries(SEED);
-    return { c: canaries, hit: handleTrap({ method, path, headers: new Headers(headers), body, canaries, sessionToken: 'tok' }) };
+    return { c: canaries, hit: handleTrap({ method, path, headers: new Headers(headers), body, canaries, sessionToken: 'tok', authed: 'cookie' in headers }) };
   };
   const authed = { cookie: 'dl_sess=tok' };
 
@@ -188,5 +189,22 @@ describe('traps', () => {
     expect(await root.res.text()).toContain('name="robots" content="noindex,nofollow,noarchive"');
     expect((await run('GET', '/.ssh/config')).hit.kind).toBe('ssh_config');
     expect((await run('GET', '/nope')).hit.res.status).toBe(404);
+  });
+});
+
+describe('decoy session', () => {
+  it('verifies a signed cookie from any IP and returns the login source', async () => {
+    const actor = await hmacHex('salt', '203.0.113.7');
+    const v = await sessionCookieValue('seed', actor);
+    expect(await verifySession('seed', `a=b; dl_sess=${v}; c=d`)).toBe(actor);
+  });
+  it('rejects forged, tampered, other-seed and missing cookies', async () => {
+    const actor = await hmacHex('salt', '203.0.113.7');
+    const v = await sessionCookieValue('seed', actor);
+    expect(await verifySession('seed', `dl_sess=${actor}.${'0'.repeat(32)}`)).toBeNull();
+    expect(await verifySession('seed', `dl_sess=${v.replace(/.$/, v.endsWith('0') ? '1' : '0')}`)).toBeNull();
+    expect(await verifySession('other-seed', `dl_sess=${v}`)).toBeNull();
+    expect(await verifySession('seed', 'dl_sess=tok')).toBeNull();
+    expect(await verifySession('seed', null)).toBeNull();
   });
 });

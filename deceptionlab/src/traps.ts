@@ -19,7 +19,8 @@ export interface TrapContext {
   headers: Headers;
   body: string; // already size-capped
   canaries: Canaries;
-  sessionToken: string; // per-actor decoy session cookie value
+  sessionToken: string; // decoy session cookie value to issue after a canary login (signed, see index.ts)
+  authed: boolean; // request carried a valid decoy session
 }
 
 export type Detail = Record<string, string | number | boolean>;
@@ -141,11 +142,6 @@ function parseForm(body: string): URLSearchParams {
   }
 }
 
-export function hasSession(headers: Headers, token: string): boolean {
-  const cookie = headers.get('cookie') ?? '';
-  return cookie.split(';').some((p) => p.trim() === `dl_sess=${token}`);
-}
-
 /** Names of submitted fields only: values (which may be real secrets) are never kept. */
 function fieldNames(body: string): string {
   let names: string[] = [];
@@ -254,7 +250,7 @@ function actionHit(action: string, ctx: TrapContext, extra: Detail = {}): TrapHi
 export function handleTrap(ctx: TrapContext): TrapHit {
   const p = normalizePath(ctx.path);
   const { canaries: c } = ctx;
-  const authed = hasSession(ctx.headers, ctx.sessionToken);
+  const { authed } = ctx;
 
   // Stage 2: authentication (form, JSON API, or HTTP Basic).
   if (JSON_LOGIN_PATHS.has(p)) {

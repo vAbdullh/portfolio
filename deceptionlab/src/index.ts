@@ -3,6 +3,7 @@ import { DASHBOARD_HTML } from './dashboard';
 import { KIND_META } from './engine';
 import { flushPending, syncIncident } from './github';
 import { publicStats } from './stats';
+import { sessionCookieValue, verifySession } from './session';
 import { purgeOldEvents, recordEvent } from './store';
 import { deriveCanaries, handleTrap } from './traps';
 import type { Env } from './types';
@@ -30,14 +31,20 @@ app.all('*', async (c) => {
   const ip = req.headers.get('cf-connecting-ip') ?? 'unknown';
   const now = Date.now();
 
-  const actor = await hmacHex(c.env.IP_SALT, ip);
+  const ipActor = await hmacHex(c.env.IP_SALT, ip);
   const canaries = await deriveCanaries(c.env.CANARY_SEED);
-  const sessionToken = await hmacHex(c.env.CANARY_SEED, `session:${actor}`, 16);
+
+  // Decoy session = signed "<actor>.<sig>" issued after a canary login. It is verified server-side and is NOT tied
+  // to the current IP: attackers on mobile/CGNAT/rotating proxies change IP mid-attack, and every later request
+  // must still correlate to the same incident (the login source), not split into many.
+  const sessionActor = await verifySession(c.env.CANARY_SEED, req.headers.get('cookie'));
+  const actor = sessionActor ?? ipActor;
+  const sessionToken = await sessionCookieValue(c.env.CANARY_SEED, actor);
 
   let body = '';
   if (['POST', 'PUT', 'PATCH'].includes(req.method)) body = (await req.text()).slice(0, MAX_BODY);
 
-  const hit = handleTrap({ method: req.method, path: url.pathname, headers: req.headers, body, canaries, sessionToken });
+  const hit = handleTrap({ method: req.method, path: url.pathname, headers: req.headers, body, canaries, sessionToken, authed: sessionActor !== null });
 
   // Access context: where the request claims to come from (sanitized, capped).
   const referer = req.headers.get('referer');
