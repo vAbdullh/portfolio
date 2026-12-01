@@ -27,7 +27,8 @@
     "GITHUB_REPO": "vAbdullh/deceptionlab-incidents",
     "ISSUE_MIN_SCORE": "5",
     "RETENTION_DAYS": "90",
-    "NOINDEX_ALL": "1"
+    "NOINDEX_ALL": "1",
+    "TURNSTILE_SITE_KEY": "0x4AAAAAAGbzmiEZyo0sXNVB"
   }
   // Secrets (never commit): IP_SALT, CANARY_SEED, GITHUB_TOKEN  -> `wrangler secret put <NAME>`
 }

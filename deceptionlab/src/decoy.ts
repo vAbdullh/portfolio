@@ -70,12 +70,44 @@ const table = (rows: Row[]) =>
         .map((r) => `<tr>${Object.values(r).map((v) => `<td>${esc(v)}</td>`).join('')}</tr>`)
         .join('')}</table>`;
 
-export const loginPage = (err = '') =>
+export interface PageOpts {
+  formToken?: string; // signed page-render timestamp (dwell-time check)
+  siteKey?: string; // Cloudflare Turnstile site key (public)
+}
+
+/** Sets the "ck" field only after a REAL (trusted) pointer, touch, key, paste or input event: paste by mouse or keyboard is fine. */
+const GATE_JS = `(function(){var f=document.getElementById('lf');if(!f)return;var ck=f.querySelector('[name=ck]'),t0=Date.now(),ok=false;
+function m(e){if(e.isTrusted)ok=true}
+['pointerdown','mousedown','touchstart','keydown','paste','input'].forEach(function(n){f.addEventListener(n,m,true)});
+f.addEventListener('submit',function(){ck.value=(ok?'1':'0')+'.'+(Date.now()-t0)});})();`;
+
+export const loginPage = (err = '', o: PageOpts = {}) =>
   page(
     'Abdullah | Admin',
     `<div class="box" style="max-width:380px;margin:24px auto"><h2>Sign in</h2>${err ? `<p class="err">${esc(err)}</p>` : ''}
-<form method="post" action="/admin/login"><label>Email</label><input name="username" type="email" autocomplete="username" required>
-<label>Password</label><input name="password" type="password" autocomplete="current-password" required><button style="width:100%">Sign in</button></form></div>`,
+<form id="lf" method="post" action="/admin/login"><label>Email</label><input name="username" type="email" autocomplete="username" required>
+<label>Password</label><input name="password" type="password" autocomplete="current-password" required>
+<input type="text" name="website" tabindex="-1" autocomplete="off" aria-hidden="true" style="position:absolute;left:-9999px;height:0;width:0;opacity:0">
+<input type="hidden" name="t" value="${esc(o.formToken ?? '')}"><input type="hidden" name="ck" value="">
+${o.siteKey ? `<div class="cf-turnstile" data-sitekey="${esc(o.siteKey)}" data-theme="dark" style="margin-top:12px"></div>` : ''}
+<button style="width:100%">Sign in</button></form></div>
+${o.siteKey ? '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>' : ''}<script>${GATE_JS}</script>`,
+  );
+
+/** Step 2 of the login: a person has to click "Trust this device" before any session exists. */
+export const verifyPage = (formToken: string) =>
+  page(
+    'Abdullah | Admin',
+    `<div class="box" style="max-width:420px;margin:24px auto"><h2>Verify this device</h2><p>For your security, confirm this is you before continuing.</p>
+<p id="vmsg" class="err" style="display:none"></p><button id="trust" style="width:100%" disabled>Trust this device</button></div>
+<script>(function(){var b=document.getElementById('trust'),m=document.getElementById('vmsg'),t0=Date.now(),ok=false;
+setTimeout(function(){b.disabled=false},1700);
+['pointerdown','mousedown','touchstart','keydown'].forEach(function(n){b.addEventListener(n,function(e){if(e.isTrusted)ok=true},true)});
+b.addEventListener('click',function(){b.disabled=true;
+fetch('/admin/verify/confirm',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify({v:'${esc(formToken)}',ck:(ok?'1':'0')+'.'+(Date.now()-t0)})})
+.then(function(r){return r.json().then(function(j){return[r.ok,j]})})
+.then(function(x){if(x[0]&&x[1].redirect){location.href=x[1].redirect}else{m.textContent='Verification failed. Please try again.';m.style.display='block';b.disabled=false}})
+.catch(function(){m.textContent='Something went wrong. Please try again.';m.style.display='block';b.disabled=false})});})();</script>`,
   );
 
 export function adminPage(name: string, c: Canaries): string {

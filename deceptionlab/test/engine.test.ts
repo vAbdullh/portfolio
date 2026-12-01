@@ -1,7 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { BEGIN, END, classify, inferObjective, issueEligible, mergeBody, renderIssueSection, severityFor, type IncidentRow } from '../src/engine';
-import { actionFor, deriveCanaries, handleTrap, isTrapPath } from '../src/traps';
-import { sessionCookieValue, verifySession } from '../src/session';
+import { actionFor, deriveCanaries, handleTrap, isTrapPath, type TrapContext } from '../src/traps';
+import { MIN_DWELL_MS, checkGate, formToken } from '../src/gate';
+import { preCookieValue, sessionCookieValue, verifyPre, verifySession } from '../src/session';
 import { hmacHex, mdCode, normalizePath } from '../src/util';
 
 const inc = (o: Partial<IncidentRow> = {}): IncidentRow => ({
@@ -80,10 +81,14 @@ describe('objective', () => {
 
 describe('traps', () => {
   const SEED = 'seed';
-  const run = async (method: string, path: string, headers: Record<string, string> = {}, body = '') => {
+  const run = async (method: string, path: string, headers: Record<string, string> = {}, body = '', extra: Partial<TrapContext> = {}) => {
     const canaries = await deriveCanaries(SEED);
-    return { c: canaries, hit: handleTrap({ method, path, headers: new Headers(headers), body, canaries, sessionToken: 'tok', authed: 'cookie' in headers }) };
+    return {
+      c: canaries,
+      hit: handleTrap({ method, path, headers: new Headers(headers), body, canaries, sessionToken: 'tok', authed: 'cookie' in headers, preToken: 'pre', formToken: 'ft', ...extra }),
+    };
   };
+  const OK = { ok: true, reasons: [] as string[] };
   const authed = { cookie: 'dl_sess=tok' };
 
   it('normalises paths', () => expect(normalizePath('//Admin/%4cogin/')).toBe('/admin/login'));
@@ -152,41 +157,103 @@ describe('traps', () => {
     expect(txt).not.toContain('.invalid');
   });
 
-  it('stage 2: wrong login is an attempt; password never stored, method recorded', async () => {
-    const { hit } = await run('POST', '/admin/login', {}, 'username=root&password=hunter2');
+  it('stage 2: wrong login is an attempt; password never stored, method and gate recorded', async () => {
+    const { hit } = await run('POST', '/admin/login', {}, 'username=root&password=hunter2', { gate: OK });
     expect(hit.kind).toBe('login_attempt');
-    expect(hit.detail).toEqual({ via: 'admin_login', method: 'form', user: 'root', pass_len: 7 });
+    expect(hit.detail).toEqual({ via: 'admin_login', method: 'form', user: 'root', pass_len: 7, gate: 'passed' });
     expect(JSON.stringify(hit.detail)).not.toContain('hunter2');
     expect(await hit.res.text()).toContain('Invalid email or password.');
   });
-  it('stage 2: planted credential via form/json/basic is canary_reuse with a session', async () => {
+  it('stage 2: correct credentials + passed human gate -> canary_reuse, pre-session cookie only, forward to step 2', async () => {
     const c = await deriveCanaries(SEED);
-    const form = (await run('POST', '/admin/login', {}, `username=${c.user}&password=${encodeURIComponent(c.password)}`)).hit;
-    expect(form.kind).toBe('canary_reuse');
-    expect(form.detail).toMatchObject({ canary: 'C1-creds', method: 'form' });
-    expect(form.res.headers.get('set-cookie')).toContain('dl_sess=tok');
-    expect(form.res.headers.get('set-cookie')).toContain('Max-Age=');
-    expect(form.res.status).toBe(200); // cookie rides a normal page, not a 302
-    expect(await form.res.text()).toContain('url=/admin/dashboard');
+    const { hit } = await run('POST', '/admin/login', {}, `username=${c.user}&password=${encodeURIComponent(c.password)}`, { gate: OK });
+    expect(hit.kind).toBe('canary_reuse');
+    expect(hit.detail).toMatchObject({ canary: 'C1-creds', method: 'form', gate: 'passed' });
+    const ck = hit.res.headers.get('set-cookie') ?? '';
+    expect(ck).toContain('dl_pre=pre');
+    expect(ck).not.toContain('dl_sess'); // no admin session yet
+    expect(ck).toContain('Max-Age=600');
+    expect(hit.res.status).toBe(200); // cookie rides a normal page, not a 302
+    expect(await hit.res.text()).toContain('url=/admin/verify');
+  });
+  it('stage 2: correct credentials but FAILED human gate -> still recorded as canary_reuse, but nothing is granted', async () => {
+    const c = await deriveCanaries(SEED);
+    const gate = { ok: false, reasons: ['dwell', 'turnstile'] };
+    const { hit } = await run('POST', '/admin/login', {}, `username=${c.user}&password=${encodeURIComponent(c.password)}`, { gate });
+    expect(hit.kind).toBe('canary_reuse');
+    expect(hit.detail).toMatchObject({ canary: 'C1-creds', gate: 'failed', reasons: 'dwell,turnstile' });
+    expect(hit.res.status).toBe(401);
+    expect(hit.res.headers.get('set-cookie')).toBeNull();
+    expect(await hit.res.text()).toContain('Verification failed. Please try again.');
+    // a form post that never ran through gate checks at all fails too
+    const none = (await run('POST', '/admin/login', {}, `username=${c.user}&password=${encodeURIComponent(c.password)}`)).hit;
+    expect(none.res.headers.get('set-cookie')).toBeNull();
+    expect(none.detail).toMatchObject({ gate: 'failed', reasons: 'token' });
+  });
+  it('stage 2: JSON and Basic logins can never pass the human gate (scripts get nothing, but the canary is recorded)', async () => {
+    const c = await deriveCanaries(SEED);
     const js = (await run('POST', '/api/auth/login', {}, JSON.stringify({ email: c.user, password: c.password }))).hit;
-    expect(js.detail).toMatchObject({ canary: 'C1-creds', method: 'json' });
+    expect(js.kind).toBe('canary_reuse');
+    expect(js.detail).toMatchObject({ canary: 'C1-creds', method: 'json', gate: 'failed', reasons: 'no_browser' });
+    expect(js.res.status).toBe(401);
+    expect(js.res.headers.get('set-cookie')).toBeNull();
     const b = (await run('GET', '/admin/users', { authorization: `Basic ${btoa(`${c.user}:${c.password}`)}` })).hit;
     expect(b.kind).toBe('canary_reuse');
-    expect(b.detail).toMatchObject({ canary: 'C1-creds', method: 'basic' });
+    expect(b.detail).toMatchObject({ method: 'basic', gate: 'failed' });
+    expect(b.res.status).toBe(401);
+    expect(b.res.headers.get('set-cookie')).toBeNull();
   });
   it('stage 2: the special-character password works through a real form post', async () => {
     const c = await deriveCanaries('s4', 'D@$h1414!1');
     const body = new URLSearchParams({ username: c.user, password: 'D@$h1414!1' }).toString();
-    const hit = handleTrap({ method: 'POST', path: '/admin/login', headers: new Headers(), body, canaries: c, sessionToken: 'tok', authed: false });
+    const hit = handleTrap({ method: 'POST', path: '/admin/login', headers: new Headers(), body, canaries: c, sessionToken: 'tok', authed: false, preToken: 'pre', gate: OK });
     expect(hit.kind).toBe('canary_reuse');
+    expect(hit.res.headers.get('set-cookie')).toContain('dl_pre=');
   });
   it('stage 2: planted password with the wrong username is still canary_reuse but gets no session', async () => {
     const c = await deriveCanaries(SEED);
-    const { hit } = await run('POST', '/admin/login', {}, `username=root&password=${encodeURIComponent(c.password)}`);
+    const { hit } = await run('POST', '/admin/login', {}, `username=root&password=${encodeURIComponent(c.password)}`, { gate: OK });
     expect(hit.kind).toBe('canary_reuse');
     expect(hit.detail).toMatchObject({ user_mismatch: true });
     expect(hit.res.status).toBe(401);
     expect(hit.res.headers.get('set-cookie')).toBeNull();
+  });
+
+  it('stage 2b: "trust this device" needs the pre-session cookie, and a passed gate mints the real session', async () => {
+    const un = (await run('GET', '/admin/verify')).hit;
+    expect(un.kind).toBe('dashboard_unauth');
+    expect(un.res.status).toBe(302);
+    const view = (await run('GET', '/admin/verify', {}, '', { preAuthed: true })).hit;
+    expect(view.kind).toBe('human_check');
+    expect(view.detail).toEqual({ step: 'view' });
+    const html = await view.res.text();
+    expect(html).toContain('Trust this device');
+    expect(html).toContain('/admin/verify/confirm');
+    expect((await run('POST', '/admin/verify/confirm', {}, '{}', { gate: OK })).hit.res.status).toBe(401); // no pre cookie
+    const bad = (await run('POST', '/admin/verify/confirm', {}, '{}', { preAuthed: true, gate: { ok: false, reasons: ['click'] } })).hit;
+    expect(bad.detail).toEqual({ step: 'failed', reasons: 'click' });
+    expect(bad.res.status).toBe(403);
+    expect(bad.res.headers.get('set-cookie')).toBeNull();
+    const ok = (await run('POST', '/admin/verify/confirm', {}, '{}', { preAuthed: true, gate: OK })).hit;
+    expect(ok.detail).toEqual({ step: 'confirmed' });
+    expect(ok.res.headers.get('set-cookie')).toContain('dl_sess=tok');
+    expect((await ok.res.json()) as object).toEqual({ ok: true, redirect: '/admin/dashboard' });
+    // the admin itself still needs the real session, not the pre cookie
+    expect((await run('GET', '/admin/dashboard', {}, '', { preAuthed: true })).hit.kind).toBe('dashboard_unauth');
+  });
+
+  it('login page carries the gate: signed token, honeypot, click flag, Turnstile widget and paste-friendly JS', async () => {
+    const page = await (await run('GET', '/admin', {}, '', { formToken: '1700000000000.abc', siteKey: '0xSITEKEY' })).hit.res.text();
+    expect(page).toContain('name="t" value="1700000000000.abc"');
+    expect(page).toContain('name="ck"');
+    expect(page).toContain('name="website"');
+    expect(page).toContain('class="cf-turnstile" data-sitekey="0xSITEKEY"');
+    expect(page).toContain('challenges.cloudflare.com/turnstile/v0/api.js');
+    for (const ev of ['paste', 'input', 'keydown', 'pointerdown', 'touchstart']) expect(page).toContain(`'${ev}'`);
+    expect(page).toContain('e.isTrusted');
+    expect(page).not.toContain('onpaste'); // nothing blocks pasting
+    const noKey = await (await run('GET', '/admin')).hit.res.text();
+    expect(noKey).not.toContain('cf-turnstile');
   });
 
   it('stage 3-4: admin needs the session; the portfolio-themed pages are recorded as exploration', async () => {
@@ -284,5 +351,71 @@ describe('decoy session', () => {
     expect(await verifySession('other-seed', `dl_sess=${v}`)).toBeNull();
     expect(await verifySession('seed', 'dl_sess=tok')).toBeNull();
     expect(await verifySession('seed', null)).toBeNull();
+  });
+});
+
+describe('human gate', () => {
+  const env = { CANARY_SEED: 'seed', TURNSTILE_SECRET: undefined as string | undefined };
+  const NOW = 1_800_000_000_000;
+  const good = async () => ({ t: await formToken('seed', NOW - 3000), ck: '1.2500', hp: '' });
+  const realFetch = globalThis.fetch;
+  const mockTurnstile = (success: boolean | 'throw') => {
+    globalThis.fetch = (async () => {
+      if (success === 'throw') throw new Error('network');
+      return new Response(JSON.stringify({ success }), { status: 200 });
+    }) as typeof fetch;
+  };
+  afterEach(() => { globalThis.fetch = realFetch; });
+
+  it('passes a normal human submit (paste then click, a few seconds on the page)', async () => {
+    expect(await checkGate(env, await good(), NOW, '1.1.1.1', { turnstile: true })).toEqual({ ok: true, reasons: [] });
+  });
+  it('rejects instant submits, stale/forged/missing tokens, honeypot and untrusted or missing clicks', async () => {
+    const g = await good();
+    expect((await checkGate(env, { ...g, t: await formToken('seed', NOW - (MIN_DWELL_MS - 100)) }, NOW, 'ip', { turnstile: false })).reasons).toEqual(['dwell']);
+    expect((await checkGate(env, { ...g, t: await formToken('seed', NOW - 31 * 60_000) }, NOW, 'ip', { turnstile: false })).reasons).toEqual(['dwell']);
+    expect((await checkGate(env, { ...g, t: '1799999990000.' + '0'.repeat(32) }, NOW, 'ip', { turnstile: false })).reasons).toEqual(['token']);
+    expect((await checkGate(env, { ...g, t: undefined }, NOW, 'ip', { turnstile: false })).reasons).toEqual(['token']);
+    expect((await checkGate(env, { ...g, hp: 'http://spam' }, NOW, 'ip', { turnstile: false })).reasons).toEqual(['honeypot']);
+    expect((await checkGate(env, { ...g, ck: '0.2500' }, NOW, 'ip', { turnstile: false })).reasons).toEqual(['click']);
+    expect((await checkGate(env, { ...g, ck: '' }, NOW, 'ip', { turnstile: false })).reasons).toEqual(['click']);
+    expect((await checkGate(env, { ...g, ck: '1.abc' }, NOW, 'ip', { turnstile: false })).reasons).toEqual(['click']);
+    expect((await checkGate(env, {}, NOW, 'ip', { turnstile: false })).reasons).toEqual(['token', 'click']);
+  });
+  it('token signed with another seed is rejected', async () => {
+    const g = { ...(await good()), t: await formToken('other-seed', NOW - 3000) };
+    expect((await checkGate(env, g, NOW, 'ip', { turnstile: false })).reasons).toEqual(['token']);
+  });
+  it('Turnstile: skipped without a secret; required, verified and fail-closed with one', async () => {
+    const g = await good();
+    const withSecret = { ...env, TURNSTILE_SECRET: 'sekret' };
+    expect((await checkGate(env, g, NOW, 'ip', { turnstile: true })).ok).toBe(true); // not configured -> skipped
+    expect((await checkGate(withSecret, g, NOW, 'ip', { turnstile: true })).reasons).toEqual(['turnstile']); // no token
+    mockTurnstile(true);
+    expect((await checkGate(withSecret, { ...g, turnstile: 'tok' }, NOW, 'ip', { turnstile: true })).ok).toBe(true);
+    mockTurnstile(false);
+    expect((await checkGate(withSecret, { ...g, turnstile: 'tok' }, NOW, 'ip', { turnstile: true })).reasons).toEqual(['turnstile']);
+    mockTurnstile('throw');
+    expect((await checkGate(withSecret, { ...g, turnstile: 'tok' }, NOW, 'ip', { turnstile: true })).reasons).toEqual(['turnstile_error']);
+    mockTurnstile(true);
+    expect((await checkGate(withSecret, g, NOW, 'ip', { turnstile: false })).ok).toBe(true); // device-trust click: no widget
+  });
+});
+
+describe('pre-session cookie', () => {
+  it('verifies, expires after 10 minutes and rejects forgeries', async () => {
+    const actor = await hmacHex('salt', '203.0.113.7');
+    const now = 1_800_000_000_000;
+    const v = await preCookieValue('seed', actor, now);
+    expect(await verifyPre('seed', `x=1; dl_pre=${v}`, now + 60_000)).toBe(actor);
+    expect(await verifyPre('seed', `dl_pre=${v}`, now + 601_000)).toBeNull();
+    expect(await verifyPre('other', `dl_pre=${v}`, now + 1000)).toBeNull();
+    expect(await verifyPre('seed', `dl_pre=${v.replace(/.$/, v.endsWith('0') ? '1' : '0')}`, now + 1000)).toBeNull();
+    expect(await verifyPre('seed', null, now)).toBeNull();
+    // the pre cookie can never act as the real session cookie
+    expect(await verifySession('seed', `dl_sess=${v}`)).toBeNull();
+    expect(await verifySession('seed', `dl_pre=${v}`)).toBeNull();
+    // and the real session is not a pre cookie
+    expect(await verifyPre('seed', `dl_pre=${await sessionCookieValue('seed', actor)}`, now)).toBeNull();
   });
 });

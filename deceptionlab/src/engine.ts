@@ -11,6 +11,7 @@ export type Kind =
   | 'backup_discovery'
   | 'ssh_config'
   | 'canary_reuse'
+  | 'human_check'
   | 'exploration'
   | 'action_attempt';
 
@@ -29,6 +30,7 @@ export const KIND_META: Record<Kind, { stage: number; weight: number; label: str
   login_attempt: { stage: 2, weight: 3, label: 'Fake admin login attempted' },
   dashboard_unauth: { stage: 2, weight: 2, label: 'Fake dashboard requested without session' },
   canary_reuse: { stage: 2, weight: 10, label: 'Canary credential reused' },
+  human_check: { stage: 2, weight: 1, label: 'Human check (trust this device)' },
   dashboard_access: { stage: 3, weight: 4, label: 'Fake dashboard reached' },
   api_enum: { stage: 4, weight: 3, label: 'Fake API enumerated' },
   exploration: { stage: 4, weight: 2, label: 'Fake admin area explored' },
@@ -98,6 +100,7 @@ export interface Intel {
   canaries: string[]; // canary ids that were reused to authenticate
   pages: string[];
   actions: string[];
+  gates?: string[]; // human-gate outcomes seen, e.g. "login passed", "login failed (dwell,turnstile)", "device check confirmed"
 }
 export const NO_INTEL: Intel = { planted: [], canaries: [], pages: [], actions: [] };
 
@@ -152,6 +155,7 @@ export function renderIssueSection(
   lines.push(`| User-Agent | ${mdCode(inc.ua ?? '-', 160)} |`);
   if (intel.planted.length) lines.push(`| Decoy files read | ${mdCode(intel.planted.join(', '), 80)} |`);
   if (intel.canaries.length) lines.push(`| Canary credential used | ${mdCode(intel.canaries.join(', '), 80)} |`);
+  if (intel.gates?.length) lines.push(`| Human gate | ${mdCode(intel.gates.join('; '), 200)} |`);
   if (intel.pages.length) lines.push(`| Pages explored | ${mdCode(intel.pages.join(', '), 160)} |`);
   if (intel.actions.length) lines.push(`| Actions attempted | ${mdCode(intel.actions.join(', '), 160)} |`);
   const objective = inferObjective(intel, parseKinds(inc.kinds));

@@ -1,5 +1,6 @@
 import { CANARY_CREDS, type Canaries, canaryForPassword } from './canaries';
-import { PAGE_NAMES, PROJECTS, adminPage, datasetFor, loginPage, page } from './decoy';
+import { PAGE_NAMES, PROJECTS, adminPage, datasetFor, loginPage, page, verifyPage } from './decoy';
+import type { Gate } from './gate';
 import type { Kind } from './engine';
 import { clean, normalizePath } from './util';
 
@@ -14,6 +15,11 @@ export interface TrapContext {
   canaries: Canaries;
   sessionToken: string; // decoy session cookie value to issue after a canary login (signed, see index.ts)
   authed: boolean; // request carried a valid decoy session
+  preAuthed?: boolean; // request carried a valid pre-session cookie (password + human gate passed, device not yet trusted)
+  preToken?: string; // pre-session cookie value to issue after a passed login
+  formToken?: string; // signed page-render timestamp embedded in forms
+  siteKey?: string; // Turnstile site key
+  gate?: Gate; // human-gate verdict for a login / device-trust POST, computed in index.ts
 }
 
 export type Detail = Record<string, string | number | boolean>;
@@ -102,8 +108,6 @@ Host db
   ServerAliveInterval 30
 `;
 
-const LOGIN_HTML = (err = '') => loginPage(err);
-
 function parseForm(body: string): URLSearchParams {
   try {
     return new URLSearchParams(body);
@@ -130,46 +134,51 @@ function fieldNames(body: string): string {
 
 type LoginMethod = 'form' | 'json' | 'basic';
 
+const GATE_FAIL_MSG = 'Verification failed. Please try again.';
+
+/**
+ * Stage 2. A correct credential is only half the story: it must come from a browser that passed the human gate.
+ * Scripts (JSON, Basic, form posts without the page's JS/Turnstile) are recorded - the canary still fired - but get nothing.
+ * A passed login grants a pre-session cookie only; the real session comes after the "trust this device" click.
+ */
 function attemptLogin(ctx: TrapContext, user: string, pass: string, method: LoginMethod): { hit: TrapHit; ok: boolean } {
   const c = ctx.canaries;
   const canary = canaryForPassword(c, pass);
   const via = method === 'form' ? 'admin_login' : `${method}_login`;
-  // Max-Age so mobile browsers keep it as a persistent cookie rather than a fragile session cookie.
-  const cookie = `dl_sess=${ctx.sessionToken}; Path=/; Max-Age=21600; HttpOnly; Secure; SameSite=Lax`;
+  const gate: Gate = method === 'form' ? (ctx.gate ?? { ok: false, reasons: ['token'] }) : { ok: false, reasons: ['no_browser'] };
+  const gateDetail: Detail = gate.ok ? { gate: 'passed' } : { gate: 'failed', reasons: gate.reasons.join(',') };
+  const page_ = { formToken: ctx.formToken, siteKey: ctx.siteKey };
 
-  if (canary && user.toLowerCase() === c.user) {
-    // Credentials only ever exposed by a decoy file: strongest signal we have. Grant the fake session.
-    // Form logins get a normal 200 page that sets the cookie and then forwards: some mobile browsers (e.g. Firefox
-    // on iOS) drop cookies set on a 302, which looked like "nothing happened". Basic clients still get a redirect.
-    const res =
-      method === 'json'
-        ? json({ ok: true, redirect: '/admin/dashboard' }, 200, { 'set-cookie': cookie })
-        : method === 'form'
-          ? html(
-              page(
-                'Signing in',
-                '<div class="card"><p>Signing in&hellip; <a href="/admin/dashboard">Continue</a></p></div><meta http-equiv="refresh" content="0;url=/admin/dashboard">',
-              ),
-              200,
-              { 'set-cookie': cookie },
-            )
-          : redirect('/admin/dashboard', { 'set-cookie': cookie });
-    return { ok: true, hit: { kind: 'canary_reuse', detail: { via, method, canary, user: clean(user, 64) }, res } };
-  }
-
-  const fail =
+  const reject = (gateFailure: boolean): Response =>
     method === 'json'
       ? json({ error: 'invalid credentials' }, 401)
       : method === 'basic'
         ? text('Unauthorized', 401, 'text/plain; charset=utf-8', { 'www-authenticate': 'Basic realm="Admin"' })
-        : html(LOGIN_HTML('Invalid email or password.'), 401);
+        : html(loginPage(gateFailure ? GATE_FAIL_MSG : 'Invalid email or password.', page_), 401);
 
+  if (canary && user.toLowerCase() === c.user) {
+    const detail: Detail = { via, method, canary, user: clean(user, 64), ...gateDetail };
+    if (!gate.ok) return { ok: false, hit: { kind: 'canary_reuse', detail, res: reject(true) } };
+    const cookie = `dl_pre=${ctx.preToken ?? ''}; Path=/; Max-Age=600; HttpOnly; Secure; SameSite=Lax`;
+    // A normal 200 page carries the cookie (some mobile browsers drop cookies set on a 302), then forwards to step 2.
+    const res = html(
+      page(
+        'Signing in',
+        '<div class="box"><p>Signing in&hellip; <a href="/admin/verify">Continue</a></p></div><meta http-equiv="refresh" content="0;url=/admin/verify">',
+      ),
+      200,
+      { 'set-cookie': cookie },
+    );
+    return { ok: true, hit: { kind: 'canary_reuse', detail, res } };
+  }
+
+  const form: Detail = method === 'form' ? gateDetail : {};
   if (canary) {
     // A planted password with the wrong username is still proof the leaked file was read.
-    return { ok: false, hit: { kind: 'canary_reuse', detail: { via, method, canary, user: clean(user, 64), user_mismatch: true }, res: fail } };
+    return { ok: false, hit: { kind: 'canary_reuse', detail: { via, method, canary, user: clean(user, 64), user_mismatch: true, ...form }, res: reject(false) } };
   }
   // Password is never stored (humans mistype real ones); only its length.
-  return { ok: false, hit: { kind: 'login_attempt', detail: { via, method, user: clean(user, 64), pass_len: pass.length }, res: fail } };
+  return { ok: false, hit: { kind: 'login_attempt', detail: { via, method, user: clean(user, 64), pass_len: pass.length, ...form }, res: reject(false) } };
 }
 
 function basicCreds(headers: Headers): { user: string; pass: string } | null {
@@ -278,7 +287,22 @@ export function handleTrap(ctx: TrapContext): TrapHit {
       const form = parseForm(ctx.body);
       return attemptLogin(ctx, form.get('username') ?? form.get('email') ?? '', form.get('password') ?? '', 'form').hit;
     }
-    return { kind: 'admin_page', res: html(LOGIN_HTML()) };
+    return { kind: 'admin_page', res: html(loginPage('', { formToken: ctx.formToken, siteKey: ctx.siteKey })) };
+  }
+
+  // Stage 2b: "trust this device". Needs the pre-session cookie; a real click (and dwell time) mints the session.
+  if (p === '/admin/verify') {
+    if (authed) return { kind: 'human_check', detail: { step: 'already' }, res: redirect('/admin/dashboard') };
+    if (!ctx.preAuthed) return { kind: 'dashboard_unauth', res: redirect('/admin/login') };
+    return { kind: 'human_check', detail: { step: 'view' }, res: html(verifyPage(ctx.formToken ?? '')) };
+  }
+  if (p === '/admin/verify/confirm') {
+    if (ctx.method !== 'POST') return { kind: 'human_check', detail: { step: 'bad_method' }, res: json({ error: 'method not allowed' }, 405) };
+    if (!ctx.preAuthed) return { kind: 'dashboard_unauth', res: json({ error: 'unauthorized' }, 401) };
+    const g: Gate = ctx.gate ?? { ok: false, reasons: ['token'] };
+    if (!g.ok) return { kind: 'human_check', detail: { step: 'failed', reasons: g.reasons.join(',') }, res: json({ error: 'verification failed' }, 403) };
+    const session = `dl_sess=${ctx.sessionToken}; Path=/; Max-Age=21600; HttpOnly; Secure; SameSite=Lax`;
+    return { kind: 'human_check', detail: { step: 'confirmed' }, res: json({ ok: true, redirect: '/admin/dashboard' }, 200, { 'set-cookie': session }) };
   }
 
   // Stages 3-5: the fake admin environment (needs the decoy session).

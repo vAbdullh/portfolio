@@ -13,7 +13,7 @@ the portfolio and manages the same two public projects (Protothon, RoboCup Websi
 | Stage | What the source does | Decoy | Event kind |
 |---|---|---|---|
 | 1 Discovery | Finds leaked files | `/.env` (admin email + password, DB url, JWT), `/backup.sql`, `/.ssh/config` | `file_discovery`, `backup_discovery`, `ssh_config` |
-| 2 Authentication | Uses the leaked credentials | `/admin` (login page) -> `POST /admin/login` (form), `POST /api/auth/login` (JSON), HTTP Basic on `/admin/*` | `admin_page`, `login_attempt`, `canary_reuse` |
+| 2 Authentication | Uses the leaked credentials | `/admin` -> `POST /admin/login` (form, human gate) -> `/admin/verify` (trust this device); JSON `/api/auth/login` and HTTP Basic are recorded but never granted | `admin_page`, `login_attempt`, `canary_reuse` |
 | 3 Access | Reaches the fake admin | `/admin/dashboard` (needs the decoy session) | `dashboard_unauth`, `dashboard_access` |
 | 4 Exploration | Browses the fake admin | `/admin/{projects,users,secrets}`, `/api/v1/*` | `exploration`, `api_enum` |
 | 5 Interaction | Tries to export, edit, create, delete | edit/add/delete project, change account email/password, add user, reveal secrets, export, upload | `action_attempt` |
@@ -24,6 +24,18 @@ Which files the source read is recorded separately (`Decoy files read` in the is
 password can be chosen with the `DECOY_PASSWORD` Worker secret (kept out of git; `wrangler secret put DECOY_PASSWORD`);
 without it a realistic one is derived from `CANARY_SEED`. Only three decoy files exist on purpose: a real site would not
 expose a dozen look-alikes, and `.aws`/`.git`/`passwords.env`/`wp-login.php`/`phpmyadmin` read as bait. There are no aliases.
+
+**Human gate (login).** A correct password alone grants nothing. The login must also pass, in order:
+1. **Cloudflare Turnstile** (managed challenge) on the sign-in form, verified server-side (`TURNSTILE_SECRET`, fail-closed).
+2. **Click gate + dwell time**: a signed page-render timestamp (at least 1.5 s on the page), an empty hidden honeypot field, and a flag
+   the page JS sets only after a *trusted* pointer/touch/key/paste/input event (so pasting by keyboard or mouse works, and Enter works).
+3. **"Trust this device" step**: a passed login only sets a 10-minute `dl_pre` cookie that unlocks `/admin/verify`; a real click there
+   (again with dwell time) mints the real `dl_sess` session.
+
+JSON and HTTP Basic logins can never pass the gate. A canary credential used without passing it is still recorded
+(`canary_reuse`, `gate: failed`, with reasons) so you still see who read `.env`, but nothing is granted. The issue lists the gate
+outcomes ("login passed", "login failed (dwell,turnstile)", "device check confirmed"). Honest scope: this stops scripts and raises the
+cost for automated browsers and agents; nothing can prove a real browser is driven by a person.
 
 **Containment is tag-only.** When a canary credential was used *and* the source attempted an operation in the
 fake admin, the issue gets the `contain-recommended` label. Nothing is blocked automatically.
@@ -57,6 +69,7 @@ existing Custom Domain on one path first, and scope any WAF exception to those p
    npx wrangler secret put IP_SALT                # long random string
    npx wrangler secret put CANARY_SEED            # another long random string
    npx wrangler secret put DECOY_PASSWORD         # optional: the admin password planted in the decoy files
+   npx wrangler secret put TURNSTILE_SECRET       # Turnstile widget secret; set TURNSTILE_SITE_KEY in wrangler.jsonc
    npx wrangler secret put GITHUB_TOKEN
    npx wrangler deploy
    ```

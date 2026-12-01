@@ -42,12 +42,12 @@ async function loadIntel(db: D1Database, id: number): Promise<Intel> {
   const rows = await db
     .prepare(
       `SELECT detail FROM events WHERE incident_id = ?1 AND detail IS NOT NULL
-         AND kind IN ('file_discovery','backup_discovery','canary_reuse','exploration','action_attempt')
+         AND kind IN ('file_discovery','backup_discovery','canary_reuse','login_attempt','human_check','exploration','action_attempt')
        GROUP BY detail LIMIT 200`,
     )
     .bind(id)
     .all<{ detail: string }>();
-  const sets = { planted: new Set<string>(), canaries: new Set<string>(), pages: new Set<string>(), actions: new Set<string>() };
+  const sets = { planted: new Set<string>(), canaries: new Set<string>(), pages: new Set<string>(), actions: new Set<string>(), gates: new Set<string>() };
   for (const { detail } of rows.results) {
     try {
       const d = JSON.parse(detail) as Record<string, unknown>;
@@ -55,12 +55,15 @@ async function loadIntel(db: D1Database, id: number): Promise<Intel> {
       if (typeof d.canary === 'string') sets.canaries.add(d.canary.slice(0, 24));
       if (typeof d.page === 'string') sets.pages.add(d.page.slice(0, 40));
       if (typeof d.action === 'string') sets.actions.add(d.action.slice(0, 40));
+      if (d.gate === 'passed') sets.gates.add('login passed');
+      if (d.gate === 'failed') sets.gates.add(`login failed (${String(d.reasons ?? '').replace(/[^a-z_,]/g, '').slice(0, 40)})`);
+      if (typeof d.step === 'string' && d.step !== 'view') sets.gates.add(`device check ${d.step.replace(/[^a-z_]/g, '').slice(0, 20)}`);
     } catch {
       /* ignore malformed detail */
     }
   }
   const cap = (s: Set<string>) => [...s].slice(0, 20);
-  return { planted: cap(sets.planted), canaries: cap(sets.canaries), pages: cap(sets.pages), actions: cap(sets.actions) };
+  return { planted: cap(sets.planted), canaries: cap(sets.canaries), pages: cap(sets.pages), actions: cap(sets.actions), gates: cap(sets.gates) };
 }
 
 async function claim(env: Env, id: number, now: number, cond: string): Promise<boolean> {
