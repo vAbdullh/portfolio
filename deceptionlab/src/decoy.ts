@@ -25,6 +25,7 @@ input{width:100%;background:#16161b;color:#f5fffa;border:1px solid rgba(255,255,
 button{background:#483D8B;color:#fff;border:0;border-radius:10px;padding:10px 16px;font-size:14px;cursor:pointer;margin-top:12px}a.btn{display:inline-block;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.1);color:#fff;text-decoration:none;border-radius:10px;padding:10px 16px;font-size:14px}button:disabled{opacity:.5;cursor:not-allowed}button.ghost{background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.1)}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.row form{margin:0}a{color:#f5fffa}code{font-family:ui-monospace,monospace;color:#c9c3ea;word-break:break-all}
 table{width:100%;border-collapse:collapse}td,th{border-bottom:1px solid #16161b;padding:8px 6px;text-align:left;font-size:13px;word-break:break-all}th{color:rgba(245,255,250,.5);font-weight:600}
+.hw{list-style:none;margin:0;padding:0;text-align:left}.hw li{margin:7px 0}.hw a{font-size:13px;color:#483D8B;text-decoration:none}.hw a:hover{text-decoration:underline;color:#6a5cc4}.hw svg{vertical-align:-1px;margin-left:5px}
 .err{color:#f87171;font-size:13px;margin:0 0 8px}foot,.foot{display:flex;gap:16px;justify-content:center;padding:14px;font-size:12px;color:rgba(245,255,250,.4)}.foot a{color:rgba(245,255,250,.6);text-decoration:none}`;
 
 export const page = (title: string, body: string, nav = '') =>
@@ -142,12 +143,13 @@ ${o.siteKey ? '<script src="https://challenges.cloudflare.com/turnstile/v0/api.j
 /** Real, verified links, with a sarcastic caption each. Opened in a new tab without a referrer. */
 export const HOMEWORK: { label: string; url: string }[] = [
   { label: 'How to spot a honeypot (hint: you are standing in one)', url: 'https://en.wikipedia.org/wiki/Honeypot_(computing)' },
-  { label: 'Canarytokens: traps you will walk into again', url: 'https://canarytokens.org/' },
-  { label: 'Cowrie: build your own honeypot instead of poking mine', url: 'https://github.com/cowrie/cowrie' },
   { label: 'Learn web security properly, for free', url: 'https://portswigger.net/web-security' },
   { label: 'Hacker101: free lessons, so your next attempt is less embarrassing', url: 'https://www.hacker101.com/' },
   { label: 'TryHackMe: legal targets that actually want to be hacked', url: 'https://tryhackme.com/' },
 ];
+
+/** "External link" icon (Feather, MIT). Inherits the link colour. */
+const EXT_ICON = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>';
 
 export const revealResultPage = (message: string, o: { webhookUrl?: string } = {}) =>
   page(
@@ -163,7 +165,7 @@ ${
     : ''
 }
 <h2 style="margin-top:22px">Homework 📚</h2>
-<ul style="list-style:none;margin:0;padding:0;text-align:left">${HOMEWORK.map((l) => `<li style="margin:8px 0"><a href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">${esc(l.label)}</a></li>`).join('')}</ul></div>`,
+<ul class="hw">${HOMEWORK.map((l) => `<li><a href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">${esc(l.label)}${EXT_ICON}</a></li>`).join('')}</ul></div>`,
     NAV,
   );
 

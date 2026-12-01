@@ -525,12 +525,13 @@ describe('homework links under the message', () => {
     const links = [...html.matchAll(/<a href="([^"]+)" target="_blank" rel="noopener noreferrer">/g)].map((m) => m[1]);
     expect(links).toEqual([
       'https://en.wikipedia.org/wiki/Honeypot_(computing)',
-      'https://canarytokens.org/',
-      'https://github.com/cowrie/cowrie',
       'https://portswigger.net/web-security',
       'https://www.hacker101.com/',
       'https://tryhackme.com/',
     ]);
+    expect(html).not.toMatch(/canarytokens|cowrie/i);
+    expect(html.match(/<svg /g)?.length).toBe(4); // one external-link icon per link
+    expect(html).toContain('.hw a{font-size:13px;color:#483D8B');
     for (const l of links) expect(l.startsWith('https://')).toBe(true);
   });
   it('links appear with or without the webhook', async () => {
