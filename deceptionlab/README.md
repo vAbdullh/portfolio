@@ -51,7 +51,7 @@ GitHub issue in the private incidents repo; further activity **updates that issu
 preserving analyst notes. A cron (every 5 min) flushes pending updates, marks idle incidents ended and
 purges raw events after `RETENTION_DAYS`.
 
-Public, sanitized dashboard: `/lab` (JSON: `/lab/stats.json`). No IPs, payloads or issue links.
+There is no public dashboard: nothing about the honeypot is exposed on the site. Findings live only in the private incidents repo.
 Every trap response carries `X-Robots-Tag: noindex, nofollow, noarchive` (and decoy pages a robots meta tag).
 With `NOINDEX_ALL=1` (set on the trap subdomain) passed-through portfolio pages are noindex too, so the subdomain never
 competes with the real site in search results.
@@ -90,7 +90,7 @@ pnpm test && pnpm typecheck
 
 ## Security notes
 - Attacker-controlled strings are ASCII-sanitized, length-capped and wrapped in Markdown code spans
-  in issues (no pings/links); the dashboard renders via `textContent` under a strict CSP.
+  in issues (no pings/links).
 - Login passwords are never stored (length only). Stage 5 keeps only the *names* of submitted fields, never values.
   Request bodies are capped at 4 KB.
 - Per-incident event storage is capped (500) so floods can't fill D1; counters keep counting.

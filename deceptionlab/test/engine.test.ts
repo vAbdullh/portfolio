@@ -93,7 +93,7 @@ describe('traps', () => {
 
   it('normalises paths', () => expect(normalizePath('//Admin/%4cogin/')).toBe('/admin/login'));
   it('only trap paths are answered; the portfolio is passed through', () => {
-    for (const p of ['/', '/_next/static/chunks/a.js', '/favicon.png', '/logos/ibm.png', '/robots.txt', '/lab-notes'])
+    for (const p of ['/', '/_next/static/chunks/a.js', '/favicon.png', '/logos/ibm.png', '/robots.txt', '/lab', '/lab/stats.json', '/lab-notes'])
       expect(isTrapPath(p)).toBe(false);
     for (const p of ['/.env', '/admin', '/admin/login', '/Admin/Users', '/api/v1/users', '/api/auth/login', '/backup.sql', '/.ssh/config'])
       expect(isTrapPath(p)).toBe(true);

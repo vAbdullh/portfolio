@@ -1,8 +1,6 @@
 import { Hono } from 'hono';
-import { DASHBOARD_HTML } from './dashboard';
 import { KIND_META } from './engine';
 import { flushPending, syncIncident } from './github';
-import { publicStats } from './stats';
 import { type Gate, checkGate, formToken } from './gate';
 import { preCookieValue, sessionCookieValue, verifyPre, verifySession } from './session';
 import { purgeOldEvents, recordEvent } from './store';
@@ -13,17 +11,6 @@ import { clean, hmacHex, normalizePath } from './util';
 const app = new Hono<{ Bindings: Env }>();
 const MAX_BODY = 8192; // a Turnstile token alone can be ~2 KB
 const NOINDEX = 'noindex, nofollow, noarchive';
-
-// Public, sanitized dashboard (not recorded as honeypot traffic).
-app.get('/lab', (c) =>
-  c.html(DASHBOARD_HTML, 200, {
-    'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'",
-    'x-robots-tag': NOINDEX,
-  }),
-);
-app.get('/lab/stats.json', async (c) =>
-  c.json(await publicStats(c.env), 200, { 'cache-control': 'public, max-age=60', 'x-robots-tag': NOINDEX }),
-);
 
 // Everything else is a decoy: respond, then record + correlate + sync off the request path.
 app.all('*', async (c) => {
