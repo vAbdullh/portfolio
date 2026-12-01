@@ -5,7 +5,7 @@ import { flushPending, syncIncident } from './github';
 import { publicStats } from './stats';
 import { sessionCookieValue, verifySession } from './session';
 import { purgeOldEvents, recordEvent } from './store';
-import { deriveCanaries, handleTrap } from './traps';
+import { deriveCanaries, handleTrap, isTrapPath } from './traps';
 import type { Env } from './types';
 import { clean, hmacHex } from './util';
 
@@ -28,6 +28,16 @@ app.get('/lab/stats.json', async (c) =>
 app.all('*', async (c) => {
   const req = c.req.raw;
   const url = new URL(req.url);
+
+  // Not a trap path: this is the real portfolio. Pass it straight through (not recorded, not scored).
+  if (!isTrapPath(url.pathname)) {
+    if (!c.env.PORTFOLIO) return new Response('Not Found', { status: 404 });
+    const res = await c.env.PORTFOLIO.fetch(req);
+    if (c.env.NOINDEX_ALL !== '1') return res;
+    const out = new Response(res.body, res);
+    out.headers.set('x-robots-tag', NOINDEX);
+    return out;
+  }
   const ip = req.headers.get('cf-connecting-ip') ?? 'unknown';
   const now = Date.now();
 

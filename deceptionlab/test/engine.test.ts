@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { BEGIN, END, classify, inferObjective, issueEligible, mergeBody, renderIssueSection, severityFor, type IncidentRow } from '../src/engine';
-import { actionFor, deriveCanaries, handleTrap } from '../src/traps';
+import { actionFor, deriveCanaries, handleTrap, isTrapPath } from '../src/traps';
 import { sessionCookieValue, verifySession } from '../src/session';
 import { hmacHex, mdCode, normalizePath } from '../src/util';
 
@@ -54,11 +54,13 @@ describe('objective', () => {
   const none = { planted: [], canaries: [], pages: [], actions: [] };
   it('infers a likely objective from actions, then pages, then kinds', () => {
     expect(inferObjective({ ...none, actions: ['export_data'] }, [])).toEqual(['Data theft']);
-    expect(inferObjective({ ...none, actions: ['create_account', 'reveal_secrets'] }, [])).toEqual([
-      'Persistence / privilege change',
+    expect(inferObjective({ ...none, actions: ['modify_credentials', 'reveal_secrets'] }, [])).toEqual([
+      'Persistence / account takeover',
       'Credential harvesting',
     ]);
-    expect(inferObjective({ ...none, pages: ['messages'] }, [])).toEqual(['Personal data discovery']);
+    expect(inferObjective({ ...none, actions: ['edit_project'] }, [])).toEqual(['Content tampering / defacement']);
+    expect(inferObjective({ ...none, pages: ['secrets'] }, [])).toEqual(['Secret hunting']);
+    expect(inferObjective({ ...none, pages: ['users'] }, [])).toEqual(['Account discovery']);
     expect(inferObjective(none, ['canary_reuse'])).toEqual(['Account takeover']);
     expect(inferObjective(none, ['file_discovery'])).toEqual(['Reconnaissance']);
     expect(inferObjective(none, ['probe'])).toEqual([]);
@@ -85,20 +87,36 @@ describe('traps', () => {
   const authed = { cookie: 'dl_sess=tok' };
 
   it('normalises paths', () => expect(normalizePath('//Admin/%4cogin/')).toBe('/admin/login'));
-  it('derives deterministic, deployment-unique canaries with distinct per-file passwords', async () => {
+  it('only trap paths are answered; the portfolio is passed through', () => {
+    for (const p of ['/', '/_next/static/chunks/a.js', '/favicon.png', '/logos/ibm.png', '/robots.txt', '/lab-notes'])
+      expect(isTrapPath(p)).toBe(false);
+    for (const p of ['/.env', '/passwords.env', '/admin', '/Admin/Users', '/api/v1/users', '/backup.sql', '/.git/config', '/.ssh/config', '/wp-login.php'])
+      expect(isTrapPath(p)).toBe(true);
+  });
+
+  it('canaries look like a real stack: no .invalid, human-style passwords, realistic key and db url', async () => {
     const a = await deriveCanaries('s1');
     const b = await deriveCanaries('s2');
+    expect(a.user).toBe('admin@abdullh.tech');
+    expect(JSON.stringify(a)).not.toContain('.invalid');
     expect(a.apiKey).not.toBe(b.apiKey);
-    expect(a.apiKey).toMatch(/^dlk_live_/);
+    expect(a.apiKey).toMatch(/^re_[A-Za-z0-9]{8}_[A-Za-z0-9]{24}$/);
+    for (const pw of Object.values(a.passwords)) expect(pw).toMatch(/^[A-Z][a-z]+[#@!$%&][A-Z][a-z]+\d{4}$/);
     expect(new Set(Object.values(a.passwords)).size).toBe(3);
-    expect(a.user).toMatch(/@folio-cms\.invalid$/);
+    expect(a.dbUrl).toMatch(/^postgresql:\/\/portfolio_app:[A-Za-z0-9]{24}@pg-primary\.internal\.abdullh\.tech:5432\/portfolio$/);
+    expect(a.jwtSecret).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(a.awsKeyId).toMatch(/^AKIA[A-Z2-7]{16}$/);
   });
 
   it('stage 1: each decoy file leaks its own canary and records which one', async () => {
     const env = await run('GET', '/.env');
     expect(env.hit.kind).toBe('file_discovery');
     expect(env.hit.detail).toMatchObject({ file: '/.env', planted: 'C1-env' });
-    expect(await env.hit.res.text()).toContain(env.c.passwords['C1-env']);
+    const envTxt = await env.hit.res.text();
+    expect(envTxt).toContain(env.c.passwords['C1-env']);
+    expect(envTxt).toContain(env.c.dbUrl);
+    expect(envTxt).toContain(env.c.jwtSecret);
+    expect(envTxt).toContain(env.c.apiKey);
     const pw = await run('GET', '/passwords.env');
     expect(pw.hit.detail).toMatchObject({ planted: 'C2-passwords' });
     const txt = await pw.hit.res.text();
@@ -107,7 +125,9 @@ describe('traps', () => {
     expect(txt).not.toContain(pw.c.passwords['C1-env']);
     const bak = await run('GET', '/backup.sql');
     expect(bak.hit.kind).toBe('backup_discovery');
-    expect(await bak.hit.res.text()).toContain(bak.c.passwords['C3-backup']);
+    const sql = await bak.hit.res.text();
+    expect(sql).toContain(bak.c.passwords['C3-backup']);
+    expect(sql).toContain('Protothon');
   });
 
   it('stage 2: wrong login is an attempt; password never stored, method recorded', async () => {
@@ -115,6 +135,7 @@ describe('traps', () => {
     expect(hit.kind).toBe('login_attempt');
     expect(hit.detail).toEqual({ via: 'admin_login', method: 'form', user: 'root', pass_len: 7 });
     expect(JSON.stringify(hit.detail)).not.toContain('hunter2');
+    expect(await hit.res.text()).toContain('Invalid email or password.');
   });
   it('stage 2: planted credential via form/json/basic is canary_reuse with its canary id and a session', async () => {
     const c = await deriveCanaries(SEED);
@@ -134,43 +155,73 @@ describe('traps', () => {
   });
   it('stage 2: planted password with the wrong username is still canary_reuse but gets no session', async () => {
     const c = await deriveCanaries(SEED);
-    const { hit } = await run('POST', '/admin/login', {}, `username=admin&password=${c.passwords['C1-env']}`);
+    const { hit } = await run('POST', '/admin/login', {}, `username=root&password=${c.passwords['C1-env']}`);
     expect(hit.kind).toBe('canary_reuse');
     expect(hit.detail).toMatchObject({ user_mismatch: true });
     expect(hit.res.status).toBe(401);
     expect(hit.res.headers.get('set-cookie')).toBeNull();
   });
 
-  it('stage 3-4: admin needs the session; dashboard then pages are recorded as exploration', async () => {
+  it('stage 3-4: admin needs the session; the portfolio-themed pages are recorded as exploration', async () => {
     expect((await run('GET', '/admin/dashboard')).hit.kind).toBe('dashboard_unauth');
     expect((await run('GET', '/admin/dashboard', authed)).hit.kind).toBe('dashboard_access');
-    const users = (await run('GET', '/admin/users', authed)).hit;
-    expect(users.kind).toBe('exploration');
-    expect(users.detail).toEqual({ page: 'users' });
-    for (const n of ['projects', 'messages', 'analytics', 'settings', 'backups', 'secrets'])
-      expect((await run('GET', `/admin/${n}`, authed)).hit.detail).toEqual({ page: n });
+    for (const n of ['projects', 'users', 'secrets']) {
+      const h = (await run('GET', `/admin/${n}`, authed)).hit;
+      expect(h.kind).toBe('exploration');
+      expect(h.detail).toEqual({ page: n });
+    }
+    // removed pages are not part of this admin any more
+    for (const n of ['messages', 'analytics', 'settings', 'backups'])
+      expect((await run('GET', `/admin/${n}`, authed)).hit.res.status).toBe(404);
+  });
+  it('decoy admin is themed like the portfolio and manages its real projects and credentials', async () => {
+    const proj = await (await run('GET', '/admin/projects', authed)).hit.res.text();
+    expect(proj).toContain('Protothon');
+    expect(proj).toContain('https://protothon.info/');
+    expect(proj).toContain('RoboCup Website');
+    expect(proj).toContain('https://robocup.abdullh.tech/');
+    expect(proj).toContain('#483D8B');
+    expect(proj).toContain('Pixelify Sans');
+    expect(proj).not.toContain('.invalid');
+    const users = await (await run('GET', '/admin/users', authed)).hit.res.text();
+    expect(users).toContain('admin@abdullh.tech');
+    expect(users).toContain('name="password"');
+    const sec = await (await run('GET', '/admin/secrets', authed)).hit.res.text();
+    expect(sec).toContain('DATABASE_URL');
+    expect(sec).toContain('JWT_SECRET');
+    const c = await deriveCanaries(SEED);
+    expect(sec).not.toContain(c.dbPassword); // masked until "Reveal"
+    expect(sec).not.toContain(c.jwtSecret);
   });
 
   it('stage 5: attempted operations are recorded by name with field names only', async () => {
     expect(actionFor('GET', '/admin/export')).toBe('export_data');
     expect(actionFor('GET', '/admin/users')).toBeNull();
+    expect(actionFor('POST', '/admin/users/1')).toBe('modify_credentials');
+    expect(actionFor('POST', '/admin/users/new')).toBe('create_account');
+    expect(actionFor('POST', '/admin/projects/2')).toBe('edit_project');
+    expect(actionFor('POST', '/admin/projects/2/delete')).toBe('delete_project');
+    expect(actionFor('POST', '/admin/projects/new')).toBe('create_project');
+    expect(actionFor('DELETE', '/api/v1/projects/1')).toBe('delete_project');
+
     const exp = (await run('GET', '/admin/export', authed)).hit;
     expect(exp.kind).toBe('action_attempt');
     expect(exp.detail).toMatchObject({ action: 'export_data' });
-    expect((await exp.res.text()).startsWith('id,email,role')).toBe(true);
+    expect((await exp.res.text()).startsWith('id,name,link')).toBe(true);
 
-    const mk = (await run('POST', '/admin/users/new', authed, 'email=x@evil.invalid&role=root&password=SuperSecret1')).hit;
-    expect(mk.detail).toEqual({ action: 'create_account', fields: 'email,role,password' });
-    expect(JSON.stringify(mk.detail)).not.toMatch(/SuperSecret1|evil/);
+    const cred = (await run('POST', '/admin/users/1', authed, 'email=me%40evil.test&password=SuperSecret1')).hit;
+    expect(cred.detail).toEqual({ action: 'modify_credentials', fields: 'email,password' });
+    expect(JSON.stringify(cred.detail)).not.toMatch(/SuperSecret1|evil/);
 
-    const set = (await run('POST', '/admin/settings', authed, '{"smtp_password":"hunter2","site_title":"x"}')).hit;
-    expect(set.detail).toEqual({ action: 'modify_settings', fields: 'smtp_password,site_title' });
-    expect(JSON.stringify(set.detail)).not.toContain('hunter2');
+    const edit = (await run('POST', '/admin/projects/1', authed, 'name=Hacked&link=http%3A%2F%2Fevil.test')).hit;
+    expect(edit.detail).toEqual({ action: 'edit_project', fields: 'name,link' });
+    expect(JSON.stringify(edit.detail)).not.toMatch(/Hacked|evil/);
 
     const reveal = (await run('POST', '/admin/secrets/reveal', authed)).hit;
     expect(reveal.detail).toMatchObject({ action: 'reveal_secrets' });
-    expect(await reveal.res.text()).toContain('dlk_live_');
-    expect((await run('GET', '/admin/backups/download', authed)).hit.detail).toMatchObject({ action: 'download_backup' });
+    const rv = await reveal.res.json() as Record<string, string>;
+    const c = await deriveCanaries(SEED);
+    expect(rv).toEqual({ DATABASE_URL: c.dbUrl, JWT_SECRET: c.jwtSecret, RESEND_API_KEY: c.apiKey });
   });
 
   it('api: no key enumerates, canary key is reuse, session explores, session writes are actions', async () => {
@@ -179,17 +230,17 @@ describe('traps', () => {
     const key = (await run('GET', '/api/v1/users', { authorization: `Bearer ${c.apiKey}` })).hit;
     expect(key.kind).toBe('canary_reuse');
     expect(key.detail).toMatchObject({ via: 'api_key', canary: 'C4-api' });
-    expect((await run('GET', '/api/v1/messages', authed)).hit.detail).toEqual({ page: 'api:messages' });
-    const w = (await run('POST', '/api/v1/users', authed, '{"email":"a"}')).hit;
+    expect((await run('GET', '/api/v1/projects', authed)).hit.detail).toEqual({ page: 'api:projects' });
+    const w = (await run('POST', '/api/v1/users/new', authed, '{"email":"a"}')).hit;
     expect(w.kind).toBe('action_attempt');
     expect(w.detail).toMatchObject({ action: 'create_account' });
-    const kw = (await run('POST', '/api/v1/users', { authorization: `Bearer ${c.apiKey}` }, '{"email":"a"}')).hit;
+    const kw = (await run('POST', '/api/v1/users/new', { authorization: `Bearer ${c.apiKey}` }, '{"email":"a"}')).hit;
     expect(kw.detail).toMatchObject({ action: 'create_account', canary: 'C4-api' });
   });
 
-  it('decoy pages carry noindex, ssh/unknown behave', async () => {
-    const root = (await run('GET', '/')).hit;
-    expect(await root.res.text()).toContain('name="robots" content="noindex,nofollow,noarchive"');
+  it('decoy pages carry noindex; ssh and unknown behave', async () => {
+    const login = (await run('GET', '/admin')).hit;
+    expect(await login.res.text()).toContain('name="robots" content="noindex,nofollow,noarchive"');
     expect((await run('GET', '/.ssh/config')).hit.kind).toBe('ssh_config');
     expect((await run('GET', '/nope')).hit.res.status).toBe(404);
   });

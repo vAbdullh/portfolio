@@ -6,9 +6,9 @@ import {
   type Canaries,
   canaryForPassword,
 } from './canaries';
-import { PAGE_NAMES, adminPage, datasetFor, page } from './decoy';
+import { PAGE_NAMES, PROJECTS, adminPage, datasetFor, loginPage, page } from './decoy';
 import type { Kind } from './engine';
-import { clean, esc, normalizePath } from './util';
+import { clean, normalizePath } from './util';
 
 export { deriveCanaries } from './canaries';
 export type { Canaries } from './canaries';
@@ -81,58 +81,48 @@ function plantedIn(path: string): string | null {
 
 function credsFor(path: string, c: Canaries): string {
   if (path === '/.aws/credentials')
-    return `[default]\naws_access_key_id = ${c.awsKeyId}\naws_secret_access_key = ${c.awsSecret}\nregion = eu-west-1\n`;
+    return `[default]\naws_access_key_id = ${c.awsKeyId}\naws_secret_access_key = ${c.awsSecret}\nregion = eu-central-1\n`;
   if (path === '/.git/config')
-    return `[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n[remote "origin"]\n\turl = https://git.folio-cms.invalid/internal/folio-admin.git\n[branch "main"]\n\tremote = origin\n\tmerge = refs/heads/main\n`;
+    return `[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n[remote "origin"]\n\turl = git@github.com:vAbdullh/portfolio.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n[branch "main"]\n\tremote = origin\n\tmerge = refs/heads/main\n`;
   if (path === '/passwords.env')
     return [
-      '# Folio CMS - root bootstrap credentials (do not commit)',
-      `ROOT_ADMIN_EMAIL=${c.user}`,
-      `ROOT_ADMIN_PASSWORD=${c.passwords[CANARY_PASSWORDS]}`,
+      '# admin panel bootstrap',
+      `ADMIN_EMAIL=${c.user}`,
+      `ADMIN_PASSWORD=${c.passwords[CANARY_PASSWORDS]}`,
       '',
     ].join('\n');
   return [
-    '# Folio CMS admin - production',
-    'APP_ENV=production',
-    'DB_HOST=10.0.4.12',
-    'DB_NAME=folio',
-    'DB_USER=folio_app',
-    `DB_PASSWORD=${c.dbPassword}`,
+    'NODE_ENV=production',
+    'NEXT_PUBLIC_SITE_URL=https://abdullh.tech',
+    `DATABASE_URL=${c.dbUrl}`,
+    `JWT_SECRET=${c.jwtSecret}`,
     `ADMIN_EMAIL=${c.user}`,
     `ADMIN_PASSWORD=${c.passwords[CANARY_ENV]}`,
-    `JWT_SECRET=${c.jwtSecret}`,
-    `API_KEY=${c.apiKey}`,
+    `RESEND_API_KEY=${c.apiKey}`,
     '',
   ].join('\n');
 }
 
-const backupSql = (c: Canaries) => `-- Folio CMS backup (synthetic data)
-CREATE TABLE admin_users (id INT, email TEXT, initial_password TEXT);
-INSERT INTO admin_users VALUES (1,'${c.user}','${c.passwords[CANARY_BACKUP]}');
-CREATE TABLE messages (id INT, sender TEXT, subject TEXT);
-INSERT INTO messages VALUES (31,'alice@example.invalid','Collaboration request');
-INSERT INTO messages VALUES (32,'bob@example.invalid','Invoice 2041');
+const backupSql = (c: Canaries) => `-- portfolio database dump
+CREATE TABLE users (id SERIAL PRIMARY KEY, email TEXT UNIQUE NOT NULL, password TEXT NOT NULL, role TEXT DEFAULT 'admin');
+INSERT INTO users (email, password, role) VALUES ('${c.user}', '${c.passwords[CANARY_BACKUP]}', 'admin');
+CREATE TABLE projects (id SERIAL PRIMARY KEY, name TEXT, link TEXT);
+${PROJECTS.map((p) => `INSERT INTO projects (name, link) VALUES ('${p.name}', '${p.link}');`).join('\n')}
 `;
 
-const SSH_CONFIG = `Host bastion
-  HostName bastion.folio-cms.invalid
+const SSH_CONFIG = `Host prod
+  HostName ssh.abdullh.tech
   User deploy
-  Port 2222
-  IdentityFile ~/.ssh/folio_deploy
+  Port 22
+  IdentityFile ~/.ssh/id_ed25519
 
-Host db-primary
-  HostName 10.0.4.12
-  User dba
-  ProxyJump bastion
+Host db
+  HostName pg-primary.internal.abdullh.tech
+  User postgres
+  ProxyJump prod
 `;
 
-const LOGIN_HTML = (err = '') =>
-  page(
-    'Folio CMS Admin',
-    `<div class="card"><h2>Folio CMS Admin</h2>${err ? `<p style="color:#b91c1c">${esc(err)}</p>` : ''}
-<form method="post" action="/admin/login"><input name="username" placeholder="Email" autocomplete="off">
-<input name="password" type="password" placeholder="Password"><button>Sign in</button></form></div>`,
-  );
+const LOGIN_HTML = (err = '') => loginPage(err);
 
 function parseForm(body: string): URLSearchParams {
   try {
@@ -217,13 +207,20 @@ function basicCreds(headers: Headers): { user: string; pass: string } | null {
 /** Stage 5: attempted operations. Nothing real happens; we only note what was tried. */
 export function actionFor(method: string, p: string): string | null {
   const write = method !== 'GET' && method !== 'HEAD';
-  if (/^\/(admin|api\/v1)\/export/.test(p)) return 'export_data';
-  if (p.startsWith('/admin/backups/download')) return 'download_backup';
-  if (write && p.startsWith('/admin/backups/restore')) return 'restore_backup';
+  const area = '^\\/(admin|api\\/v1)';
+  const re = (tail: string) => new RegExp(area + tail);
+  if (re('\\/export').test(p)) return 'export_data';
   if (p.startsWith('/admin/secrets/reveal')) return 'reveal_secrets';
-  if (write && /^\/(admin|api\/v1)\/users(\/new)?$/.test(p)) return 'create_account';
-  if (write && /^\/(admin|api\/v1)\/settings/.test(p)) return 'modify_settings';
-  if (write && /^\/(admin|api\/v1)\/upload/.test(p)) return 'upload_file';
+  if (write && re('\\/users\\/new$').test(p)) return 'create_account';
+  if (method === 'DELETE' && re('\\/users\\/[\\w-]+').test(p)) return 'delete_account';
+  if (write && re('\\/users\\/[\\w-]+').test(p)) return 'modify_credentials';
+  if (write && re('\\/users$').test(p)) return 'create_account';
+  if (write && re('\\/projects\\/new$').test(p)) return 'create_project';
+  if ((write && re('\\/projects\\/[\\w-]+\\/delete$').test(p)) || (method === 'DELETE' && re('\\/projects\\/[\\w-]+').test(p)))
+    return 'delete_project';
+  if (write && re('\\/projects\\/[\\w-]+').test(p)) return 'edit_project';
+  if (write && re('\\/projects$').test(p)) return 'create_project';
+  if (write && re('\\/upload').test(p)) return 'upload_file';
   if (write && (p.startsWith('/admin/') || p.startsWith('/api/v1/'))) return 'other_write';
   return null;
 }
@@ -236,27 +233,45 @@ function actionHit(action: string, ctx: TrapContext, extra: Detail = {}): TrapHi
   let res: Response;
   switch (action) {
     case 'export_data':
-      res = text('id,email,role\n1,' + c.user + ',root\n2,editor@example.invalid,editor\n3,guest@example.invalid,viewer\n', 200, 'text/csv');
-      break;
-    case 'download_backup':
-      res = text(backupSql(c), 200, 'application/sql');
-      break;
-    case 'restore_backup':
-      res = json({ status: 'queued' }, 202);
-      break;
-    case 'create_account':
-      res = json({ id: 4, status: 'created' }, 201);
+      res = text(
+        'id,name,link\n' + PROJECTS.map((p) => `${p.id},${p.name},${p.link}`).join('\n') + '\n',
+        200,
+        'text/csv',
+      );
       break;
     case 'reveal_secrets':
-      res = json({ API_KEY: c.apiKey, JWT_SECRET: c.jwtSecret, SMTP_PASSWORD: c.dbPassword });
+      res = json({ DATABASE_URL: c.dbUrl, JWT_SECRET: c.jwtSecret, RESEND_API_KEY: c.apiKey });
+      break;
+    case 'create_account':
+    case 'create_project':
+      res = json({ id: 3, status: 'created' }, 201);
+      break;
+    case 'delete_account':
+    case 'delete_project':
+      res = wantsJson ? json({ ok: true }) : redirect('/admin/projects');
       break;
     case 'upload_file':
-      res = json({ ok: true, path: '/uploads/file.bin' });
+      res = json({ ok: true, path: '/uploads/image.png' });
       break;
     default:
-      res = wantsJson ? json({ ok: true }) : html(page('Folio CMS', '<div class="card"><p>Saved.</p></div>'));
+      res = wantsJson ? json({ ok: true }) : html(page('Abdullah | Admin', '<div class="box"><h2>Saved</h2><p>Your changes were saved.</p></div>'));
   }
   return { kind: 'action_attempt', detail, res };
+}
+
+/** Is this path one the honeypot answers? Everything else belongs to the real portfolio. */
+export function isTrapPath(raw: string): boolean {
+  const p = normalizePath(raw);
+  return (
+    LOGIN_PATHS.has(p) ||
+    JSON_LOGIN_PATHS.has(p) ||
+    CRED_FILES.has(p) ||
+    BACKUP_FILES.has(p) ||
+    SSH_FILES.has(p) ||
+    p.startsWith('/admin/') ||
+    p.startsWith('/api/') ||
+    p === '/graphql'
+  );
 }
 
 export function handleTrap(ctx: TrapContext): TrapHit {
@@ -329,26 +344,6 @@ export function handleTrap(ctx: TrapContext): TrapHit {
     return { kind: 'api_enum', res: json({ error: 'missing or invalid api key' }, 401) };
   }
 
-  if (p === '/robots.txt') {
-    // Classic lure: well-behaved crawlers ignore it, hostile ones follow the Disallow list.
-    return {
-      kind: 'probe',
-      res: text('User-agent: *\nDisallow: /admin\nDisallow: /backup.sql\nDisallow: /.env\nDisallow: /api/\n'),
-    };
-  }
-
-  if (p === '/') {
-    return {
-      kind: 'probe',
-      res: html(
-        page(
-          'DeceptionLab',
-          `<div class="card"><h2>DeceptionLab</h2><p>This host is a security research honeypot run by Abdullah. Everything here is synthetic.
-Requests are logged. Aggregate, sanitized statistics: <a href="/lab">/lab</a>.</p></div>`,
-        ),
-      ),
-    };
-  }
-
+  // Not a trap path: index.ts passes these through to the real portfolio.
   return { kind: 'probe', res: text('Not Found', 404) };
 }

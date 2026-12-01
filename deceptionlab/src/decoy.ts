@@ -1,63 +1,65 @@
 import type { Canaries } from './canaries';
 import { esc } from './util';
 
-/** Synthetic "Folio CMS" admin: every name, address and number here is invented. */
+/**
+ * The decoy admin is dressed like the portfolio itself (black, mint-white text, #483D8B accent, bordered cards,
+ * the <Abdullah/> pixel header) and manages the same two public projects, so it reads as the site's real back office.
+ */
 
-export const page = (title: string, body: string) =>
-  `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+export const PROJECTS = [
+  { id: 1, name: 'Protothon', link: 'https://protothon.info/' },
+  { id: 2, name: 'RoboCup Website', link: 'https://robocup.abdullh.tech/' },
+];
+
+const CSS = `*{box-sizing:border-box}body{margin:0;min-height:100vh;display:flex;flex-direction:column;background:#000;color:#f5fffa;font-family:system-ui,-apple-system,'Segoe UI',sans-serif}
+.top{display:flex;flex-direction:column;align-items:center;padding:20px 16px 8px}.brand{font-size:24px;color:#483D8B;text-decoration:none}
+.brand b{font-family:'Pixelify Sans',monospace;font-size:30px;color:#fff;font-weight:700;padding:0 4px}.sub{font-family:'Russo One',sans-serif;font-size:11px;letter-spacing:.2em;text-transform:uppercase;color:rgba(245,255,250,.5);margin-top:2px}
+main{width:100%;max-width:880px;margin:0 auto;padding:8px 16px 32px;flex:1}
+nav{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin:8px 0 16px}nav a{font-size:12px;text-transform:uppercase;letter-spacing:.08em;font-weight:700;color:rgba(245,255,250,.7);text-decoration:none;border:1px solid rgba(255,255,255,.1);background:rgba(255,255,255,.05);padding:6px 14px;border-radius:999px}
+nav a:hover{color:#fff;border-color:#483D8B}
+.box{border:2px solid #16161b;background:rgba(19,20,22,.49);border-radius:10px;padding:16px;margin-bottom:14px}
+h2{margin:0 0 12px;font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:rgba(245,255,250,.6);font-weight:700}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}.stat b{display:block;font-family:'Russo One',sans-serif;font-size:28px;color:#fff}.stat span{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:rgba(245,255,250,.5)}
+label{display:block;font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:rgba(245,255,250,.5);margin:10px 0 4px}
+input{width:100%;background:#16161b;color:#f5fffa;border:1px solid rgba(255,255,255,.1);border-radius:10px;padding:10px 12px;font-size:14px}input:focus{outline:2px solid #483D8B}
+button{background:#483D8B;color:#fff;border:0;border-radius:10px;padding:10px 16px;font-size:14px;cursor:pointer;margin-top:12px}button.ghost{background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.1)}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.row form{margin:0}a{color:#f5fffa}code{font-family:ui-monospace,monospace;color:#c9c3ea;word-break:break-all}
+table{width:100%;border-collapse:collapse}td,th{border-bottom:1px solid #16161b;padding:8px 6px;text-align:left;font-size:13px;word-break:break-all}th{color:rgba(245,255,250,.5);font-weight:600}
+.err{color:#f87171;font-size:13px;margin:0 0 8px}foot,.foot{display:flex;gap:16px;justify-content:center;padding:14px;font-size:12px;color:rgba(245,255,250,.4)}.foot a{color:rgba(245,255,250,.6);text-decoration:none}`;
+
+export const page = (title: string, body: string, nav = '') =>
+  `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow,noarchive"><title>${esc(title)}</title>
-<style>body{font-family:system-ui,sans-serif;background:#f3f4f6;margin:0;color:#111}main{max-width:820px;margin:32px auto;padding:0 16px}
-.card{background:#fff;border:1px solid #d1d5db;border-radius:8px;padding:24px;margin-bottom:16px}input,button,textarea{display:block;width:100%;padding:10px;margin:8px 0;box-sizing:border-box}
-button{background:#1d4ed8;color:#fff;border:0;border-radius:6px}table{width:100%;border-collapse:collapse}td,th{border-bottom:1px solid #e5e7eb;padding:6px;text-align:left}
-nav a{margin-right:12px}</style></head><body><main>${body}</main></body></html>`;
+<link rel="icon" href="/favicon.png"><link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@700&family=Russo+One&display=swap">
+<style>${CSS}</style></head><body><header class="top"><a class="brand" href="/">&lt;<b>Abdullah</b>/&gt;</a><div class="sub">Admin</div></header>
+<main>${nav}${body}</main>
+<div class="foot"><a href="https://github.com/vAbdullh" rel="noopener noreferrer">GitHub</a><a href="https://www.linkedin.com/in/abdullah-alhalawani/" rel="noopener noreferrer">LinkedIn</a></div></body></html>`;
 
-export const PAGE_NAMES = ['dashboard', 'projects', 'messages', 'users', 'analytics', 'settings', 'backups', 'secrets'] as const;
+export const PAGE_NAMES = ['dashboard', 'projects', 'users', 'secrets'] as const;
 export type PageName = (typeof PAGE_NAMES)[number];
 
-const NAV = `<nav class="card">${PAGE_NAMES.map((n) => `<a href="/admin/${n}">${n}</a>`).join('')}</nav>`;
+const NAV = `<nav>${PAGE_NAMES.map((n) => `<a href="/admin/${n}">${n}</a>`).join('')}<a href="/">View site</a></nav>`;
 
 type Row = Record<string, string | number>;
+
+export const maskDb = (url: string) => url.replace(/:([^:@/]+)@/, ':••••••••@');
+export const maskKey = (k: string) => k.slice(0, 7) + '••••••••••••••••';
 
 export function datasetFor(name: string, c: Canaries): Row[] {
   switch (name) {
     case 'projects':
-      return [
-        { id: 1, title: 'Atlas Analytics Platform', status: 'published', views: 1840 },
-        { id: 2, title: 'Meridian Mobile App', status: 'published', views: 1212 },
-        { id: 3, title: 'Quill Docs Editor', status: 'draft', views: 0 },
-        { id: 4, title: 'Harbor Infra Toolkit', status: 'published', views: 733 },
-      ];
-    case 'messages':
-      return [
-        { id: 31, from: 'alice@example.invalid', subject: 'Collaboration request', received: '2026-11-28' },
-        { id: 32, from: 'bob@example.invalid', subject: 'Invoice 2041', received: '2026-11-29' },
-        { id: 33, from: 'carol@example.invalid', subject: 'Job opportunity', received: '2026-11-30' },
-      ];
+      return PROJECTS.map((p) => ({ ...p }));
     case 'users':
-      return [
-        { id: 1, email: c.user, role: 'root' },
-        { id: 2, email: 'editor@example.invalid', role: 'editor' },
-        { id: 3, email: 'guest@example.invalid', role: 'viewer' },
-      ];
-    case 'analytics':
-      return [
-        { day: '2026-11-28', visits: 412, unique: 301 },
-        { day: '2026-11-29', visits: 388, unique: 274 },
-        { day: '2026-11-30', visits: 455, unique: 330 },
-      ];
-    case 'backups':
-      return [
-        { file: 'folio-2026-11-30.sql', size: '4.2 MB', created: '2026-11-30' },
-        { file: 'folio-2026-11-23.sql', size: '4.1 MB', created: '2026-11-23' },
-      ];
+      return [{ id: 1, email: c.user, role: 'admin' }];
     case 'secrets':
       return [
-        { name: 'API_KEY', value: c.apiKey.slice(0, 10) + '****' },
-        { name: 'JWT_SECRET', value: '********' },
-        { name: 'SMTP_PASSWORD', value: '********' },
+        { name: 'DATABASE_URL', value: maskDb(c.dbUrl) },
+        { name: 'JWT_SECRET', value: '••••••••••••••••••••••••' },
+        { name: 'RESEND_API_KEY', value: maskKey(c.apiKey) },
       ];
     case 'config':
-      return [{ env: 'production', features: 'export,sso,uploads' }];
+      return [{ env: 'production', framework: 'next', node: '22' }];
     default:
       return [];
   }
@@ -70,34 +72,40 @@ const table = (rows: Row[]) =>
         .map((r) => `<tr>${Object.values(r).map((v) => `<td>${esc(v)}</td>`).join('')}</tr>`)
         .join('')}</table>`;
 
+export const loginPage = (err = '') =>
+  page(
+    'Abdullah | Admin',
+    `<div class="box" style="max-width:380px;margin:24px auto"><h2>Sign in</h2>${err ? `<p class="err">${esc(err)}</p>` : ''}
+<form method="post" action="/admin/login"><label>Email</label><input name="username" type="email" autocomplete="username" required>
+<label>Password</label><input name="password" type="password" autocomplete="current-password" required><button style="width:100%">Sign in</button></form></div>`,
+  );
+
 export function adminPage(name: string, c: Canaries): string {
   let body: string;
   switch (name) {
-    case 'dashboard':
-      body = `<div class="card"><h2>Dashboard</h2><p>Published projects: 3 &middot; Unread messages: 3 &middot; Visits (7d): 2,914</p></div>`;
-      break;
-    case 'messages':
-      body = `<div class="card"><h2>Messages</h2>${table(datasetFor('messages', c))}<p><a href="/admin/export?type=messages">Export CSV</a></p></div>`;
+    case 'projects':
+      body =
+        PROJECTS.map(
+          (p) => `<div class="box"><h2>${esc(p.name)}</h2>
+<form method="post" action="/admin/projects/${p.id}"><label>Name</label><input name="name" value="${esc(p.name)}">
+<label>Link</label><input name="link" value="${esc(p.link)}"><div class="row"><button>Save</button></div></form>
+<form method="post" action="/admin/projects/${p.id}/delete"><button class="ghost">Delete</button></form></div>`,
+        ).join('') +
+        `<div class="box"><h2>Add project</h2><form method="post" action="/admin/projects/new"><label>Name</label><input name="name">
+<label>Link</label><input name="link"><button>Add project</button></form><p><a href="/admin/export?type=projects">Export</a></p></div>`;
       break;
     case 'users':
-      body = `<div class="card"><h2>Users</h2>${table(datasetFor('users', c))}
-<form method="post" action="/admin/users/new"><input name="email" placeholder="New user email"><input name="role" placeholder="Role"><button>Add user</button></form>
-<p><a href="/admin/export?type=users">Export CSV</a></p></div>`;
-      break;
-    case 'settings':
-      body = `<div class="card"><h2>Settings</h2><form method="post" action="/admin/settings"><input name="site_title" value="Folio CMS demo">
-<input name="smtp_host" value="smtp.folio-cms.invalid"><input name="smtp_password" type="password" placeholder="SMTP password"><button>Save settings</button></form></div>`;
-      break;
-    case 'backups':
-      body = `<div class="card"><h2>Backups</h2>${table(datasetFor('backups', c))}
-<p><a href="/admin/backups/download?file=folio-2026-11-30.sql">Download latest</a></p></div>`;
+      body = `<div class="box"><h2>Account</h2><form method="post" action="/admin/users/1"><label>Email</label><input name="email" type="email" value="${esc(c.user)}">
+<label>Password</label><input name="password" type="password" value="••••••••••" autocomplete="new-password"><button>Update credentials</button></form></div>
+<div class="box"><h2>Add user</h2><form method="post" action="/admin/users/new"><label>Email</label><input name="email" type="email"><label>Password</label><input name="password" type="password" autocomplete="new-password"><button>Add user</button></form></div>`;
       break;
     case 'secrets':
-      body = `<div class="card"><h2>Secrets</h2>${table(datasetFor('secrets', c))}
-<form method="post" action="/admin/secrets/reveal"><button>Reveal secrets</button></form></div>`;
+      body = `<div class="box"><h2>Environment</h2>${table(datasetFor('secrets', c))}
+<form method="post" action="/admin/secrets/reveal"><button class="ghost">Reveal values</button></form></div>`;
       break;
     default:
-      body = `<div class="card"><h2>${esc(name)}</h2>${table(datasetFor(name, c))}</div>`;
+      body = `<div class="grid"><div class="box stat"><b>${PROJECTS.length}</b><span>Projects</span></div><div class="box stat"><b>1</b><span>Users</span></div><div class="box stat"><b>prod</b><span>Environment</span></div></div>
+<div class="box"><h2>Quick links</h2><div class="row"><a href="/admin/projects">Projects</a> &middot; <a href="/admin/users">Account</a> &middot; <a href="/admin/secrets">Environment</a></div></div>`;
   }
-  return page(`Folio CMS - ${name}`, NAV + body);
+  return page(`Abdullah | Admin - ${name}`, body, NAV);
 }

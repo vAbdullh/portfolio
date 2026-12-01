@@ -1,24 +1,27 @@
 # DeceptionLab
 
 Multi-stage web honeypot + attacker-journey correlation engine, running on **Cloudflare Workers + D1**.
-Independent of the portfolio site: its own Worker, its own subdomain (`trap.abdullh.tech`), its own database.
-All decoy data is synthetic. Canary credentials are derived at runtime from a secret seed and never committed.
+It is the **front door of the portfolio**: any request that is not a trap path is passed through (service binding
+`PORTFOLIO` -> the real `abdullah-portfolio` Worker), so the host looks exactly like the portfolio. Only trap paths
+(`/.env`, `/passwords.env`, `/admin`, `/api/...`, ...) reach the honeypot. Pass-through traffic is not recorded or scored.
+Everything the trap serves is synthetic; canary credentials are derived at runtime from a secret seed and never committed.
 
 ## How it works
-Every request to the trap host is answered by a decoy, then recorded and correlated off the request path:
+Trap requests are answered by a decoy, then recorded and correlated off the request path. The decoy admin is themed like
+the portfolio and manages the same two public projects (Protothon, RoboCup Website):
 
 | Stage | What the source does | Decoy | Event kind |
 |---|---|---|---|
-| 1 Discovery | Finds leaked files | `/.env`, `/passwords.env` (root email + password), `/.aws/credentials`, `/.git/config`, `/backup.sql`, `/.ssh/config` | `file_discovery`, `backup_discovery`, `ssh_config` |
+| 1 Discovery | Finds leaked files | `/.env`, `/passwords.env` (admin email + password), `/.aws/credentials`, `/.git/config`, `/backup.sql`, `/.ssh/config` | `file_discovery`, `backup_discovery`, `ssh_config` |
 | 2 Authentication | Uses the leaked credentials | `POST /admin/login` (form), `POST /api/auth/login` (JSON), HTTP Basic on `/admin/*` | `admin_page`, `login_attempt`, `canary_reuse` |
 | 3 Access | Reaches the fake admin | `/admin/dashboard` (needs the decoy session) | `dashboard_unauth`, `dashboard_access` |
-| 4 Exploration | Browses the fake Folio CMS | `/admin/{projects,messages,users,analytics,settings,backups,secrets}`, `/api/v1/*` | `exploration`, `api_enum` |
-| 5 Interaction | Tries to export, change or create | export, create user, edit settings, upload, reveal secrets, download/restore backup | `action_attempt` |
+| 4 Exploration | Browses the fake admin | `/admin/{projects,users,secrets}`, `/api/v1/*` | `exploration`, `api_enum` |
+| 5 Interaction | Tries to export, edit, create, delete | edit/add/delete project, change account email/password, add user, reveal secrets, export, upload | `action_attempt` |
 | 6 Incident | (automatic) | correlation, scoring, one GitHub issue, `contain-recommended` label | |
 
 **Canary ids** say which decoy file leaked a credential: `C1-env` (`/.env*`), `C2-passwords`
-(`/passwords.env`), `C3-backup` (`backup.sql`), `C4-api` (API key). Each file gets a different password,
-derived from `CANARY_SEED`, so a later login identifies the exact source file.
+(`/passwords.env`), `C3-backup` (`backup.sql`), `C4-api` (the API key). Each file gets a different, human-looking
+password, derived from `CANARY_SEED`, so a later login identifies the exact source file.
 
 **Containment is tag-only.** When a canary credential was used *and* the source attempted an operation in the
 fake admin, the issue gets the `contain-recommended` label. Nothing is blocked automatically.
@@ -30,7 +33,15 @@ preserving analyst notes. A cron (every 5 min) flushes pending updates, marks id
 purges raw events after `RETENTION_DAYS`.
 
 Public, sanitized dashboard: `/lab` (JSON: `/lab/stats.json`). No IPs, payloads or issue links.
-Every response carries `X-Robots-Tag: noindex, nofollow, noarchive` (and decoy pages a robots meta tag).
+Every trap response carries `X-Robots-Tag: noindex, nofollow, noarchive` (and decoy pages a robots meta tag).
+With `NOINDEX_ALL=1` (set on the trap subdomain) passed-through portfolio pages are noindex too, so the subdomain never
+competes with the real site in search results.
+
+## Moving to the main domain
+On `abdullh.tech` only trap paths should reach this Worker: attach Worker *routes* for the trap paths
+(`abdullh.tech/.env*`, `/passwords.env`, `/admin*`, `/api/*`, `/backup.sql`, `/.git/*`, `/.aws/*`, `/.ssh/*`, `/wp-login.php`, ...)
+and set `NOINDEX_ALL` to `0`. Everything else keeps going to the portfolio Worker untouched. Verify route precedence against the
+existing Custom Domain on one path first, and scope any WAF exception to those paths only.
 
 ## Deploy
 1. Create a **private** repo `vAbdullh/deceptionlab-incidents` and a fine-grained token with

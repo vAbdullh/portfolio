@@ -104,13 +104,15 @@ export const NO_INTEL: Intel = { planted: [], canaries: [], pages: [], actions: 
 /** Heuristic read of what the source is after; a guess, labelled as such in the issue. */
 export function inferObjective(intel: Intel, kinds: Kind[]): string[] {
   const out: string[] = [];
-  const has = (a: string) => intel.actions.includes(a);
+  const any = (...a: string[]) => a.some((x) => intel.actions.includes(x));
   const saw = (p: string) => intel.pages.some((x) => x === p || x === `api:${p}`);
-  if (has('create_account') || has('modify_settings') || has('upload_file')) out.push('Persistence / privilege change');
-  if (has('export_data') || has('download_backup')) out.push('Data theft');
-  if (has('reveal_secrets')) out.push('Credential harvesting');
-  if (!out.length && (saw('messages') || saw('users'))) out.push('Personal data discovery');
-  if (!out.length && (saw('backups') || saw('secrets'))) out.push('Backup / secret hunting');
+  if (any('create_account', 'modify_credentials', 'delete_account', 'upload_file')) out.push('Persistence / account takeover');
+  if (any('edit_project', 'create_project', 'delete_project')) out.push('Content tampering / defacement');
+  if (any('export_data')) out.push('Data theft');
+  if (any('reveal_secrets')) out.push('Credential harvesting');
+  if (!out.length && saw('secrets')) out.push('Secret hunting');
+  if (!out.length && saw('users')) out.push('Account discovery');
+  if (!out.length && saw('projects')) out.push('Content reconnaissance');
   if (!out.length && kinds.includes('canary_reuse')) out.push('Account takeover');
   if (!out.length && kinds.some((k) => k === 'file_discovery' || k === 'backup_discovery' || k === 'ssh_config'))
     out.push('Reconnaissance');

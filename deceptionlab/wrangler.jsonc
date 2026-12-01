@@ -8,6 +8,9 @@
   // Isolated deception service on its own subdomain (zone abdullh.tech is already on Cloudflare).
   "routes": [{ "pattern": "trap.abdullh.tech", "custom_domain": true }],
 
+  // Non-trap requests are served by the real portfolio Worker, so this host looks like the portfolio itself.
+  "services": [{ "binding": "PORTFOLIO", "service": "abdullah-portfolio" }],
+
   "d1_databases": [
     {
       "binding": "DB",
@@ -23,7 +26,8 @@
   "vars": {
     "GITHUB_REPO": "vAbdullh/deceptionlab-incidents",
     "ISSUE_MIN_SCORE": "5",
-    "RETENTION_DAYS": "90"
+    "RETENTION_DAYS": "90",
+    "NOINDEX_ALL": "1"
   }
   // Secrets (never commit): IP_SALT, CANARY_SEED, GITHUB_TOKEN  -> `wrangler secret put <NAME>`
 }
