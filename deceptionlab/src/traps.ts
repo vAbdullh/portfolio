@@ -1,4 +1,4 @@
-import { CANARY_API, CANARY_CREDS, type Canaries, canaryForPassword } from './canaries';
+import { CANARY_CREDS, type Canaries, canaryForPassword } from './canaries';
 import { PAGE_NAMES, PROJECTS, adminPage, datasetFor, loginPage, page } from './decoy';
 import type { Kind } from './engine';
 import { clean, normalizePath } from './util';
@@ -65,33 +65,41 @@ function credsFor(_path: string, c: Canaries): string {
     `ADMIN_EMAIL=${c.user}`,
     `ADMIN_PASSWORD=${c.password}`,
     '',
-    '# Email (contact form)',
-    `RESEND_API_KEY=${c.apiKey}`,
-    '',
   ].join('\n');
 }
 
-const backupSql = (c: Canaries) => `-- portfolio database dump
-CREATE TABLE users (id SERIAL PRIMARY KEY, email TEXT UNIQUE NOT NULL, password TEXT NOT NULL, role TEXT DEFAULT 'admin');
-INSERT INTO users (email, password, role) VALUES ('${c.user}', '${c.password}', 'admin');
-CREATE TABLE projects (id SERIAL PRIMARY KEY, name TEXT, link TEXT);
-${PROJECTS.map((p) => `INSERT INTO projects (name, link) VALUES ('${p.name}', '${p.link}');`).join('\n')}
+const backupSql = (c: Canaries) => `--
+-- PostgreSQL database dump
+--
+
+-- Dumped from database version 16.4
+-- Dumped by pg_dump version 16.4
+
+CREATE TABLE public.users (id SERIAL PRIMARY KEY, email TEXT UNIQUE NOT NULL, password TEXT NOT NULL, role TEXT DEFAULT 'admin');
+INSERT INTO public.users (email, password, role) VALUES ('${c.user}', '${c.password}', 'admin');
+
+CREATE TABLE public.projects (id SERIAL PRIMARY KEY, name TEXT, link TEXT);
+${PROJECTS.map((p) => `INSERT INTO public.projects (name, link) VALUES ('${p.name}', '${p.link}');`).join('\n')}
+
+--
+-- PostgreSQL database dump complete
+--
 `;
 
-const SSH_CONFIG = `# AI generated config - review before use
-# SSH hosts for the portfolio server and its database
+const SSH_CONFIG = `# Server access for abdullh.tech
 
 Host prod
   HostName ssh.abdullh.tech
   User deploy
   Port 22
-  IdentityFile ~/.ssh/id_ed25519   # fixing bugs
+  IdentityFile ~/.ssh/id_ed25519   # use the root device key for now
 
-# TODO: clean this up later
+# TODO: update this for the new deploy key, the old one keeps failing
 Host db
   HostName pg-primary.internal.abdullh.tech
   User postgres
-  ProxyJump prod   # fixing bugs, tunnel keeps dropping
+  ProxyJump prod   # bug: tunnel drops after a few minutes, update this once keepalive is fixed
+  ServerAliveInterval 30
 `;
 
 const LOGIN_HTML = (err = '') => loginPage(err);
@@ -212,7 +220,7 @@ function actionHit(action: string, ctx: TrapContext, extra: Detail = {}): TrapHi
       );
       break;
     case 'reveal_secrets':
-      res = json({ DATABASE_URL: c.dbUrl, JWT_SECRET: c.jwtSecret, RESEND_API_KEY: c.apiKey });
+      res = json({ DATABASE_URL: c.dbUrl, JWT_SECRET: c.jwtSecret });
       break;
     case 'create_account':
     case 'create_project':
@@ -298,21 +306,15 @@ export function handleTrap(ctx: TrapContext): TrapHit {
     return { kind: 'backup_discovery', detail: { file: p, planted: 'backup.sql' }, res: text(backupSql(c), 200, 'application/sql') };
   if (SSH_FILES.has(p)) return { kind: 'ssh_config', res: text(SSH_CONFIG) };
 
-  // API: reused canary key, an existing decoy session, or plain enumeration.
+  // API: usable only with an existing decoy session; everything else is plain enumeration.
   if (p.startsWith('/api/')) {
-    const auth = ctx.headers.get('authorization') ?? '';
-    const key = ctx.headers.get('x-api-key') ?? auth.replace(/^bearer\s+/i, '');
-    const name = p.replace(/^\/api(\/v1)?\//, '').split('/')[0];
-    const keyed = key === c.apiKey;
-    if (keyed || authed) {
+    if (authed) {
+      const name = p.replace(/^\/api(\/v1)?\//, '').split('/')[0];
       const action = actionFor(ctx.method, p);
-      const via: Detail = keyed ? { via: 'api_key', canary: CANARY_API } : {};
-      if (action) return actionHit(action, ctx, via);
-      if (keyed)
-        return { kind: 'canary_reuse', detail: { ...via, endpoint: clean(p, 80) }, res: json({ data: datasetFor(name, c) }) };
+      if (action) return actionHit(action, ctx);
       return { kind: 'exploration', detail: { page: 'api:' + clean(name, 30) }, res: json({ data: datasetFor(name, c) }) };
     }
-    return { kind: 'api_enum', res: json({ error: 'missing or invalid api key' }, 401) };
+    return { kind: 'api_enum', res: json({ error: 'unauthorized' }, 401) };
   }
 
   // Not a trap path: index.ts passes these through to the real portfolio.

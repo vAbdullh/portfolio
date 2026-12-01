@@ -44,7 +44,6 @@ const NAV = `<nav>${PAGE_NAMES.map((n) => `<a href="/admin/${n}">${n}</a>`).join
 type Row = Record<string, string | number>;
 
 export const maskDb = (url: string) => url.replace(/:([^:@/]+)@/, ':••••••••@');
-export const maskKey = (k: string) => k.slice(0, 7) + '••••••••••••••••';
 
 export function datasetFor(name: string, c: Canaries): Row[] {
   switch (name) {
@@ -56,7 +55,6 @@ export function datasetFor(name: string, c: Canaries): Row[] {
       return [
         { name: 'DATABASE_URL', value: maskDb(c.dbUrl) },
         { name: 'JWT_SECRET', value: '••••••••••••••••••••••••' },
-        { name: 'RESEND_API_KEY', value: maskKey(c.apiKey) },
       ];
     case 'config':
       return [{ env: 'production', framework: 'next', node: '22' }];

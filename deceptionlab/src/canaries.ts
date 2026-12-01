@@ -2,7 +2,6 @@ import { hmacHex } from './util';
 
 /** Canary ids identify WHICH decoy file leaked a credential when it is later reused. */
 export const CANARY_CREDS = 'C1-creds'; // the admin email + password planted in .env and backup.sql
-export const CANARY_API = 'C4-api'; // the API key planted in .env
 
 /**
  * Deployment-unique decoys that look like a real small-site stack. Derived at runtime from a secret seed, so no
@@ -11,7 +10,6 @@ export const CANARY_API = 'C4-api'; // the API key planted in .env
 export interface Canaries {
   user: string; // decoy admin login email
   password: string; // the one admin password planted in every decoy file
-  apiKey: string; // looks like an email-provider API key (contact form)
   dbPassword: string;
   dbUrl: string;
   jwtSecret: string;
@@ -57,7 +55,6 @@ export async function deriveCanaries(seed: string, fixedPassword?: string): Prom
   const value: Canaries = {
     user: 'admin@abdullh.tech',
     password: fixedPassword || (await password(seed, 'pw-admin')),
-    apiKey: `re_${await alnum(seed, 'api-a', 8)}_${await alnum(seed, 'api-b', 24)}`,
     dbPassword,
     dbUrl: `postgresql://portfolio_app:${dbPassword}@pg-primary.internal.abdullh.tech:5432/portfolio`,
     jwtSecret: btoa(String.fromCharCode(...jwtBytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''),

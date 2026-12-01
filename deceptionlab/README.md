@@ -12,15 +12,15 @@ the portfolio and manages the same two public projects (Protothon, RoboCup Websi
 
 | Stage | What the source does | Decoy | Event kind |
 |---|---|---|---|
-| 1 Discovery | Finds leaked files | `/.env` (admin email + password, DB url, JWT, API key), `/backup.sql`, `/.ssh/config` | `file_discovery`, `backup_discovery`, `ssh_config` |
+| 1 Discovery | Finds leaked files | `/.env` (admin email + password, DB url, JWT), `/backup.sql`, `/.ssh/config` | `file_discovery`, `backup_discovery`, `ssh_config` |
 | 2 Authentication | Uses the leaked credentials | `/admin` (login page) -> `POST /admin/login` (form), `POST /api/auth/login` (JSON), HTTP Basic on `/admin/*` | `admin_page`, `login_attempt`, `canary_reuse` |
 | 3 Access | Reaches the fake admin | `/admin/dashboard` (needs the decoy session) | `dashboard_unauth`, `dashboard_access` |
 | 4 Exploration | Browses the fake admin | `/admin/{projects,users,secrets}`, `/api/v1/*` | `exploration`, `api_enum` |
 | 5 Interaction | Tries to export, edit, create, delete | edit/add/delete project, change account email/password, add user, reveal secrets, export, upload | `action_attempt` |
 | 6 Incident | (automatic) | correlation, scoring, one GitHub issue, `contain-recommended` label | |
 
-**Canaries.** One admin password is planted in both `.env` and `backup.sql`; reusing it is `canary_reuse` (id `C1-creds`),
-and the API key is `C4-api`. Which files the source read is recorded separately (`Decoy files read` in the issue). The
+**Canaries.** One admin password is planted in both `.env` and `backup.sql`; reusing it is `canary_reuse` (id `C1-creds`).
+Which files the source read is recorded separately (`Decoy files read` in the issue). The
 password can be chosen with the `DECOY_PASSWORD` Worker secret (kept out of git; `wrangler secret put DECOY_PASSWORD`);
 without it a realistic one is derived from `CANARY_SEED`. Only three decoy files exist on purpose: a real site would not
 expose a dozen look-alikes, and `.aws`/`.git`/`passwords.env`/`wp-login.php`/`phpmyadmin` read as bait. There are no aliases.

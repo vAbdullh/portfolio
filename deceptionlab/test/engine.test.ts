@@ -103,8 +103,8 @@ describe('traps', () => {
     const b = await deriveCanaries('s2');
     expect(a.user).toBe('admin@abdullh.tech');
     expect(JSON.stringify(a)).not.toContain('.invalid');
-    expect(a.apiKey).not.toBe(b.apiKey);
-    expect(a.apiKey).toMatch(/^re_[A-Za-z0-9]{8}_[A-Za-z0-9]{24}$/);
+    expect(a.dbPassword).not.toBe(b.dbPassword);
+    expect(JSON.stringify(a)).not.toMatch(/re_[A-Za-z0-9]{8}_/); // no email-provider key: the site has no contact form
     expect(a.password).toMatch(/^[A-Z][a-z]+[#@!$%&][A-Z][a-z]+\d{4}$/); // derived fallback when no secret is set
     expect(a.dbUrl).toMatch(/^postgresql:\/\/portfolio_app:[A-Za-z0-9]{24}@pg-primary\.internal\.abdullh\.tech:5432\/portfolio$/);
     expect(a.jwtSecret).toMatch(/^[A-Za-z0-9_-]{43}$/);
@@ -128,21 +128,26 @@ describe('traps', () => {
     expect(envTxt).toContain(`ADMIN_PASSWORD=${env.c.password}`);
     expect(envTxt).toContain(env.c.dbUrl);
     expect(envTxt).toContain(env.c.jwtSecret);
-    expect(envTxt).toContain(env.c.apiKey);
+    expect(envTxt).not.toMatch(/RESEND|contact form|API_KEY/);
     const bak = await run('GET', '/backup.sql');
     expect(bak.hit.kind).toBe('backup_discovery');
     expect(bak.hit.detail).toMatchObject({ planted: 'backup.sql' });
     const sql = await bak.hit.res.text();
     expect(sql).toContain(bak.c.password);
     expect(sql).toContain(bak.c.user);
+    expect(sql).toContain('PostgreSQL database dump');
+    expect(sql).toContain('pg_dump version');
     expect(sql).toContain('Protothon');
   });
-  it('stage 1: the ssh file reads as AI-generated with inline "fixing bugs" comments', async () => {
+  it('stage 1: the ssh file reads like a real, slightly messy personal config', async () => {
     const { hit } = await run('GET', '/.ssh/config');
     expect(hit.kind).toBe('ssh_config');
     const txt = await hit.res.text();
-    expect(txt).toMatch(/^# AI generated config/);
-    expect(txt).toContain('# fixing bugs');
+    expect(txt).not.toMatch(/AI generated|review before use|fixing bugs/i);
+    expect(txt).toContain('# use the root device key for now');
+    expect(txt).toContain('# TODO: update this for the new deploy key');
+    expect(txt).toContain('# bug: tunnel drops');
+    expect(txt).toContain('ServerAliveInterval 30');
     expect(txt).toContain('ssh.abdullh.tech');
     expect(txt).not.toContain('.invalid');
   });
@@ -243,21 +248,18 @@ describe('traps', () => {
     expect(reveal.detail).toMatchObject({ action: 'reveal_secrets' });
     const rv = await reveal.res.json() as Record<string, string>;
     const c = await deriveCanaries(SEED);
-    expect(rv).toEqual({ DATABASE_URL: c.dbUrl, JWT_SECRET: c.jwtSecret, RESEND_API_KEY: c.apiKey });
+    expect(rv).toEqual({ DATABASE_URL: c.dbUrl, JWT_SECRET: c.jwtSecret });
   });
 
-  it('api: no key enumerates, canary key is reuse, session explores, session writes are actions', async () => {
-    expect((await run('GET', '/api/v1/users')).hit.kind).toBe('api_enum');
-    const c = await deriveCanaries(SEED);
-    const key = (await run('GET', '/api/v1/users', { authorization: `Bearer ${c.apiKey}` })).hit;
-    expect(key.kind).toBe('canary_reuse');
-    expect(key.detail).toMatchObject({ via: 'api_key', canary: 'C4-api' });
+  it('api: no session enumerates, a session explores and writes are actions; a bearer key opens nothing', async () => {
+    const un = (await run('GET', '/api/v1/users')).hit;
+    expect(un.kind).toBe('api_enum');
+    expect(un.res.status).toBe(401);
+    expect((await run('GET', '/api/v1/users', { authorization: 'Bearer re_abcdefgh_abcdefghijklmnopqrstuvwx' })).hit.kind).toBe('api_enum');
     expect((await run('GET', '/api/v1/projects', authed)).hit.detail).toEqual({ page: 'api:projects' });
     const w = (await run('POST', '/api/v1/users/new', authed, '{"email":"a"}')).hit;
     expect(w.kind).toBe('action_attempt');
     expect(w.detail).toMatchObject({ action: 'create_account' });
-    const kw = (await run('POST', '/api/v1/users/new', { authorization: `Bearer ${c.apiKey}` }, '{"email":"a"}')).hit;
-    expect(kw.detail).toMatchObject({ action: 'create_account', canary: 'C4-api' });
   });
 
   it('decoy pages carry noindex; ssh and unknown behave', async () => {
