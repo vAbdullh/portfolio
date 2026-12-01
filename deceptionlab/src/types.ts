@@ -4,6 +4,7 @@ export interface Env {
   NOINDEX_ALL?: string; // "1": also mark passed-through portfolio pages noindex (use on the trap subdomain)
   IP_SALT: string;
   CANARY_SEED: string;
+  DECOY_PASSWORD?: string; // optional secret: the admin password planted in the decoy files (kept out of git)
   GITHUB_TOKEN?: string;
   GITHUB_REPO: string;
   GITHUB_API?: string; // override for GitHub Enterprise / tests

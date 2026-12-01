@@ -90,46 +90,60 @@ describe('traps', () => {
   it('only trap paths are answered; the portfolio is passed through', () => {
     for (const p of ['/', '/_next/static/chunks/a.js', '/favicon.png', '/logos/ibm.png', '/robots.txt', '/lab-notes'])
       expect(isTrapPath(p)).toBe(false);
-    for (const p of ['/.env', '/passwords.env', '/admin', '/Admin/Users', '/api/v1/users', '/backup.sql', '/.git/config', '/.ssh/config', '/wp-login.php'])
+    for (const p of ['/.env', '/admin', '/Admin/Users', '/api/v1/users', '/backup.sql', '/.ssh/config', '/wp-login.php'])
       expect(isTrapPath(p)).toBe(true);
+    // removed because they read as obvious honeypot bait
+    for (const p of ['/.aws/credentials', '/passwords.env', '/.git/config', '/.env.local', '/dump.sql', '/ssh_config'])
+      expect(isTrapPath(p)).toBe(false);
   });
 
-  it('canaries look like a real stack: no .invalid, human-style passwords, realistic key and db url', async () => {
+  it('canaries look like a real stack: no .invalid, realistic key, db url and jwt', async () => {
     const a = await deriveCanaries('s1');
     const b = await deriveCanaries('s2');
     expect(a.user).toBe('admin@abdullh.tech');
     expect(JSON.stringify(a)).not.toContain('.invalid');
     expect(a.apiKey).not.toBe(b.apiKey);
     expect(a.apiKey).toMatch(/^re_[A-Za-z0-9]{8}_[A-Za-z0-9]{24}$/);
-    for (const pw of Object.values(a.passwords)) expect(pw).toMatch(/^[A-Z][a-z]+[#@!$%&][A-Z][a-z]+\d{4}$/);
-    expect(new Set(Object.values(a.passwords)).size).toBe(3);
+    expect(a.password).toMatch(/^[A-Z][a-z]+[#@!$%&][A-Z][a-z]+\d{4}$/); // derived fallback when no secret is set
     expect(a.dbUrl).toMatch(/^postgresql:\/\/portfolio_app:[A-Za-z0-9]{24}@pg-primary\.internal\.abdullh\.tech:5432\/portfolio$/);
     expect(a.jwtSecret).toMatch(/^[A-Za-z0-9_-]{43}$/);
-    expect(a.awsKeyId).toMatch(/^AKIA[A-Z2-7]{16}$/);
+  });
+  it('DECOY_PASSWORD overrides the planted password (kept out of git) and is the only one accepted', async () => {
+    const c = await deriveCanaries('s3', 'D@$h1414!1');
+    expect(c.password).toBe('D@$h1414!1');
+    expect(c.password).not.toBe((await deriveCanaries('s3')).password);
   });
 
-  it('stage 1: each decoy file leaks its own canary and records which one', async () => {
+  it('stage 1: .env and backup.sql carry the SAME password; .env has proper comments', async () => {
     const env = await run('GET', '/.env');
     expect(env.hit.kind).toBe('file_discovery');
-    expect(env.hit.detail).toMatchObject({ file: '/.env', planted: 'C1-env' });
+    expect(env.hit.detail).toMatchObject({ file: '/.env', planted: '.env' });
     const envTxt = await env.hit.res.text();
-    expect(envTxt).toContain(env.c.passwords['C1-env']);
+    expect(envTxt).toContain('DO NOT COMMIT THIS FILE');
+    expect(envTxt).toContain('.gitignore');
+    expect(envTxt).toContain('first deploy only');
+    expect(envTxt).toContain('Change the password after the first login');
+    expect(envTxt).toContain(`ADMIN_EMAIL=${env.c.user}`);
+    expect(envTxt).toContain(`ADMIN_PASSWORD=${env.c.password}`);
     expect(envTxt).toContain(env.c.dbUrl);
     expect(envTxt).toContain(env.c.jwtSecret);
     expect(envTxt).toContain(env.c.apiKey);
-    const pw = await run('GET', '/passwords.env');
-    expect(pw.hit.detail).toMatchObject({ planted: 'C2-passwords' });
-    const txt = await pw.hit.res.text();
-    expect(txt).toContain('first deploy only');
-    expect(txt).toContain('DO NOT COMMIT THIS FILE');
-    expect(txt).toContain(pw.c.user);
-    expect(txt).toContain(pw.c.passwords['C2-passwords']);
-    expect(txt).not.toContain(pw.c.passwords['C1-env']);
     const bak = await run('GET', '/backup.sql');
     expect(bak.hit.kind).toBe('backup_discovery');
+    expect(bak.hit.detail).toMatchObject({ planted: 'backup.sql' });
     const sql = await bak.hit.res.text();
-    expect(sql).toContain(bak.c.passwords['C3-backup']);
+    expect(sql).toContain(bak.c.password);
+    expect(sql).toContain(bak.c.user);
     expect(sql).toContain('Protothon');
+  });
+  it('stage 1: the ssh file reads as AI-generated with inline "fixing bugs" comments', async () => {
+    const { hit } = await run('GET', '/.ssh/config');
+    expect(hit.kind).toBe('ssh_config');
+    const txt = await hit.res.text();
+    expect(txt).toMatch(/^# AI generated config/);
+    expect(txt).toContain('# fixing bugs');
+    expect(txt).toContain('ssh.abdullh.tech');
+    expect(txt).not.toContain('.invalid');
   });
 
   it('stage 2: wrong login is an attempt; password never stored, method recorded', async () => {
@@ -139,25 +153,30 @@ describe('traps', () => {
     expect(JSON.stringify(hit.detail)).not.toContain('hunter2');
     expect(await hit.res.text()).toContain('Invalid email or password.');
   });
-  it('stage 2: planted credential via form/json/basic is canary_reuse with its canary id and a session', async () => {
+  it('stage 2: planted credential via form/json/basic is canary_reuse with a session', async () => {
     const c = await deriveCanaries(SEED);
-    const form = (await run('POST', '/admin/login', {}, `username=${c.user}&password=${c.passwords['C2-passwords']}`)).hit;
+    const form = (await run('POST', '/admin/login', {}, `username=${c.user}&password=${encodeURIComponent(c.password)}`)).hit;
     expect(form.kind).toBe('canary_reuse');
-    expect(form.detail).toMatchObject({ canary: 'C2-passwords', method: 'form' });
+    expect(form.detail).toMatchObject({ canary: 'C1-creds', method: 'form' });
     expect(form.res.headers.get('set-cookie')).toContain('dl_sess=tok');
     expect(form.res.headers.get('set-cookie')).toContain('Max-Age=');
     expect(form.res.status).toBe(200); // cookie rides a normal page, not a 302
     expect(await form.res.text()).toContain('url=/admin/dashboard');
-    const js = (await run('POST', '/api/auth/login', {}, JSON.stringify({ email: c.user, password: c.passwords['C3-backup'] }))).hit;
-    expect(js.detail).toMatchObject({ canary: 'C3-backup', method: 'json' });
-    const basic = btoa(`${c.user}:${c.passwords['C1-env']}`);
-    const b = (await run('GET', '/admin/users', { authorization: `Basic ${basic}` })).hit;
+    const js = (await run('POST', '/api/auth/login', {}, JSON.stringify({ email: c.user, password: c.password }))).hit;
+    expect(js.detail).toMatchObject({ canary: 'C1-creds', method: 'json' });
+    const b = (await run('GET', '/admin/users', { authorization: `Basic ${btoa(`${c.user}:${c.password}`)}` })).hit;
     expect(b.kind).toBe('canary_reuse');
-    expect(b.detail).toMatchObject({ canary: 'C1-env', method: 'basic' });
+    expect(b.detail).toMatchObject({ canary: 'C1-creds', method: 'basic' });
+  });
+  it('stage 2: the special-character password works through a real form post', async () => {
+    const c = await deriveCanaries('s4', 'D@$h1414!1');
+    const body = new URLSearchParams({ username: c.user, password: 'D@$h1414!1' }).toString();
+    const hit = handleTrap({ method: 'POST', path: '/admin/login', headers: new Headers(), body, canaries: c, sessionToken: 'tok', authed: false });
+    expect(hit.kind).toBe('canary_reuse');
   });
   it('stage 2: planted password with the wrong username is still canary_reuse but gets no session', async () => {
     const c = await deriveCanaries(SEED);
-    const { hit } = await run('POST', '/admin/login', {}, `username=root&password=${c.passwords['C1-env']}`);
+    const { hit } = await run('POST', '/admin/login', {}, `username=root&password=${encodeURIComponent(c.password)}`);
     expect(hit.kind).toBe('canary_reuse');
     expect(hit.detail).toMatchObject({ user_mismatch: true });
     expect(hit.res.status).toBe(401);

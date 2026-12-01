@@ -12,16 +12,18 @@ the portfolio and manages the same two public projects (Protothon, RoboCup Websi
 
 | Stage | What the source does | Decoy | Event kind |
 |---|---|---|---|
-| 1 Discovery | Finds leaked files | `/.env`, `/passwords.env` (admin email + password), `/.aws/credentials`, `/.git/config`, `/backup.sql`, `/.ssh/config` | `file_discovery`, `backup_discovery`, `ssh_config` |
+| 1 Discovery | Finds leaked files | `/.env` (admin email + password, DB url, JWT, API key), `/backup.sql`, `/.ssh/config` | `file_discovery`, `backup_discovery`, `ssh_config` |
 | 2 Authentication | Uses the leaked credentials | `POST /admin/login` (form), `POST /api/auth/login` (JSON), HTTP Basic on `/admin/*` | `admin_page`, `login_attempt`, `canary_reuse` |
 | 3 Access | Reaches the fake admin | `/admin/dashboard` (needs the decoy session) | `dashboard_unauth`, `dashboard_access` |
 | 4 Exploration | Browses the fake admin | `/admin/{projects,users,secrets}`, `/api/v1/*` | `exploration`, `api_enum` |
 | 5 Interaction | Tries to export, edit, create, delete | edit/add/delete project, change account email/password, add user, reveal secrets, export, upload | `action_attempt` |
 | 6 Incident | (automatic) | correlation, scoring, one GitHub issue, `contain-recommended` label | |
 
-**Canary ids** say which decoy file leaked a credential: `C1-env` (`/.env*`), `C2-passwords`
-(`/passwords.env`), `C3-backup` (`backup.sql`), `C4-api` (the API key). Each file gets a different, human-looking
-password, derived from `CANARY_SEED`, so a later login identifies the exact source file.
+**Canaries.** One admin password is planted in both `.env` and `backup.sql`; reusing it is `canary_reuse` (id `C1-creds`),
+and the API key is `C4-api`. Which files the source read is recorded separately (`Decoy files read` in the issue). The
+password can be chosen with the `DECOY_PASSWORD` Worker secret (kept out of git; `wrangler secret put DECOY_PASSWORD`);
+without it a realistic one is derived from `CANARY_SEED`. Only three decoy files exist on purpose: a real site would not
+expose a dozen look-alikes, and `.aws`/`.git`/`passwords.env` read as bait.
 
 **Containment is tag-only.** When a canary credential was used *and* the source attempted an operation in the
 fake admin, the issue gets the `contain-recommended` label. Nothing is blocked automatically.
@@ -39,7 +41,7 @@ competes with the real site in search results.
 
 ## Moving to the main domain
 On `abdullh.tech` only trap paths should reach this Worker: attach Worker *routes* for the trap paths
-(`abdullh.tech/.env*`, `/passwords.env`, `/admin*`, `/api/*`, `/backup.sql`, `/.git/*`, `/.aws/*`, `/.ssh/*`, `/wp-login.php`, ...)
+(`abdullh.tech/.env`, `/admin*`, `/api/*`, `/backup.sql`, `/.ssh/config`, `/wp-login.php`, ...)
 and set `NOINDEX_ALL` to `0`. Everything else keeps going to the portfolio Worker untouched. Verify route precedence against the
 existing Custom Domain on one path first, and scope any WAF exception to those paths only.
 
@@ -54,6 +56,7 @@ existing Custom Domain on one path first, and scope any WAF exception to those p
    npx wrangler d1 migrations apply deceptionlab --remote
    npx wrangler secret put IP_SALT                # long random string
    npx wrangler secret put CANARY_SEED            # another long random string
+   npx wrangler secret put DECOY_PASSWORD         # optional: the admin password planted in the decoy files
    npx wrangler secret put GITHUB_TOKEN
    npx wrangler deploy
    ```

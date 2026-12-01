@@ -1,11 +1,4 @@
-import {
-  CANARY_API,
-  CANARY_BACKUP,
-  CANARY_ENV,
-  CANARY_PASSWORDS,
-  type Canaries,
-  canaryForPassword,
-} from './canaries';
+import { CANARY_API, CANARY_CREDS, type Canaries, canaryForPassword } from './canaries';
 import { PAGE_NAMES, PROJECTS, adminPage, datasetFor, loginPage, page } from './decoy';
 import type { Kind } from './engine';
 import { clean, normalizePath } from './util';
@@ -52,54 +45,34 @@ const LOGIN_PATHS = new Set([
   '/phpmyadmin',
 ]);
 const JSON_LOGIN_PATHS = new Set(['/api/auth/login', '/api/login', '/api/v1/auth/login']);
-const CRED_FILES = new Set([
-  '/.env',
-  '/.env.local',
-  '/.env.production',
-  '/.env.backup',
-  '/passwords.env',
-  '/config.env',
-  '/credentials.txt',
-  '/.aws/credentials',
-  '/.git/config',
-]);
-const BACKUP_FILES = new Set([
-  '/backup.sql',
-  '/db_backup.sql',
-  '/dump.sql',
-  '/database.sql',
-  '/backups/db_backup.sql',
-]);
-const SSH_FILES = new Set(['/.ssh/config', '/ssh_config', '/.ssh/authorized_keys']);
+// Deliberately few: a real site would not expose a dozen look-alike files.
+const CRED_FILES = new Set(['/.env']);
+const BACKUP_FILES = new Set(['/backup.sql']);
+const SSH_FILES = new Set(['/.ssh/config']);
 
-/** Which canary was planted in this file (null if none). */
-function plantedIn(path: string): string | null {
-  if (path === '/passwords.env') return CANARY_PASSWORDS;
-  if (path === '/.aws/credentials' || path === '/.git/config') return null;
-  return CANARY_ENV;
-}
+/** The credential-bearing decoy files: reading one is recorded as `planted` so issues show which were fetched. */
+const plantedIn = (path: string): string | null => (path === '/.env' ? '.env' : null);
 
-function credsFor(path: string, c: Canaries): string {
-  if (path === '/.aws/credentials')
-    return `[default]\naws_access_key_id = ${c.awsKeyId}\naws_secret_access_key = ${c.awsSecret}\nregion = eu-central-1\n`;
-  if (path === '/.git/config')
-    return `[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n[remote "origin"]\n\turl = git@github.com:vAbdullh/portfolio.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n[branch "main"]\n\tremote = origin\n\tmerge = refs/heads/main\n`;
-  if (path === '/passwords.env')
-    return [
-      '# Initial admin credentials - used for the first deploy only.',
-      '# Change the password after the first login. DO NOT COMMIT THIS FILE.',
-      '',
-      `ADMIN_EMAIL=${c.user}`,
-      `ADMIN_PASSWORD=${c.passwords[CANARY_PASSWORDS]}`,
-      '',
-    ].join('\n');
+function credsFor(_path: string, c: Canaries): string {
   return [
+    '# Production environment variables',
+    '# DO NOT COMMIT THIS FILE - keep it out of version control (it must be listed in .gitignore).',
+    '',
     'NODE_ENV=production',
     'NEXT_PUBLIC_SITE_URL=https://abdullh.tech',
+    '',
+    '# Database',
     `DATABASE_URL=${c.dbUrl}`,
+    '',
+    '# Auth',
     `JWT_SECRET=${c.jwtSecret}`,
+    '',
+    '# Initial admin credentials - used for the first deploy only.',
+    '# Change the password after the first login.',
     `ADMIN_EMAIL=${c.user}`,
-    `ADMIN_PASSWORD=${c.passwords[CANARY_ENV]}`,
+    `ADMIN_PASSWORD=${c.password}`,
+    '',
+    '# Email (contact form)',
     `RESEND_API_KEY=${c.apiKey}`,
     '',
   ].join('\n');
@@ -107,21 +80,25 @@ function credsFor(path: string, c: Canaries): string {
 
 const backupSql = (c: Canaries) => `-- portfolio database dump
 CREATE TABLE users (id SERIAL PRIMARY KEY, email TEXT UNIQUE NOT NULL, password TEXT NOT NULL, role TEXT DEFAULT 'admin');
-INSERT INTO users (email, password, role) VALUES ('${c.user}', '${c.passwords[CANARY_BACKUP]}', 'admin');
+INSERT INTO users (email, password, role) VALUES ('${c.user}', '${c.password}', 'admin');
 CREATE TABLE projects (id SERIAL PRIMARY KEY, name TEXT, link TEXT);
 ${PROJECTS.map((p) => `INSERT INTO projects (name, link) VALUES ('${p.name}', '${p.link}');`).join('\n')}
 `;
 
-const SSH_CONFIG = `Host prod
+const SSH_CONFIG = `# AI generated config - review before use
+# SSH hosts for the portfolio server and its database
+
+Host prod
   HostName ssh.abdullh.tech
   User deploy
   Port 22
-  IdentityFile ~/.ssh/id_ed25519
+  IdentityFile ~/.ssh/id_ed25519   # fixing bugs
 
+# TODO: clean this up later
 Host db
   HostName pg-primary.internal.abdullh.tech
   User postgres
-  ProxyJump prod
+  ProxyJump prod   # fixing bugs, tunnel keeps dropping
 `;
 
 const LOGIN_HTML = (err = '') => loginPage(err);
@@ -326,7 +303,7 @@ export function handleTrap(ctx: TrapContext): TrapHit {
     return { kind: 'file_discovery', detail: { file: p, ...(planted ? { planted } : {}) }, res: text(credsFor(p, c)) };
   }
   if (BACKUP_FILES.has(p))
-    return { kind: 'backup_discovery', detail: { file: p, planted: CANARY_BACKUP }, res: text(backupSql(c), 200, 'application/sql') };
+    return { kind: 'backup_discovery', detail: { file: p, planted: 'backup.sql' }, res: text(backupSql(c), 200, 'application/sql') };
   if (SSH_FILES.has(p)) return { kind: 'ssh_config', res: text(SSH_CONFIG) };
 
   // API: reused canary key, an existing decoy session, or plain enumeration.

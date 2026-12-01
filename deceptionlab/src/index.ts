@@ -42,7 +42,7 @@ app.all('*', async (c) => {
   const now = Date.now();
 
   const ipActor = await hmacHex(c.env.IP_SALT, ip);
-  const canaries = await deriveCanaries(c.env.CANARY_SEED);
+  const canaries = await deriveCanaries(c.env.CANARY_SEED, c.env.DECOY_PASSWORD);
 
   // Decoy session = signed "<actor>.<sig>" issued after a canary login. It is verified server-side and is NOT tied
   // to the current IP: attackers on mobile/CGNAT/rotating proxies change IP mid-attack, and every later request

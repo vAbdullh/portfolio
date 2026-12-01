@@ -1,10 +1,8 @@
 import { hmacHex } from './util';
 
 /** Canary ids identify WHICH decoy file leaked a credential when it is later reused. */
-export const CANARY_ENV = 'C1-env';
-export const CANARY_PASSWORDS = 'C2-passwords';
-export const CANARY_BACKUP = 'C3-backup';
-export const CANARY_API = 'C4-api';
+export const CANARY_CREDS = 'C1-creds'; // the admin email + password planted in .env and backup.sql
+export const CANARY_API = 'C4-api'; // the API key planted in .env
 
 /**
  * Deployment-unique decoys that look like a real small-site stack. Derived at runtime from a secret seed, so no
@@ -12,12 +10,10 @@ export const CANARY_API = 'C4-api';
  */
 export interface Canaries {
   user: string; // decoy admin login email
-  passwords: Record<string, string>; // canary id -> password planted in that file
+  password: string; // the one admin password planted in every decoy file
   apiKey: string; // looks like an email-provider API key (contact form)
   dbPassword: string;
   dbUrl: string;
-  awsKeyId: string;
-  awsSecret: string;
   jwtSecret: string;
 }
 
@@ -28,7 +24,6 @@ const WORDS = [
   'Ridge', 'Beacon', 'Aurora', 'Granite', 'Mosaic', 'Pioneer', 'Sparrow', 'Thunder', 'Velvet', 'Horizon',
 ];
 const B62 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
-const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 const SYMBOLS = '#@!$%&';
 
 const hexBytes = (hex: string) => (hex.match(/../g) ?? []).map((x) => parseInt(x, 16));
@@ -49,31 +44,29 @@ async function password(seed: string, label: string): Promise<string> {
   return `${WORDS[b[0] % WORDS.length]}${SYMBOLS[b[1] % SYMBOLS.length]}${WORDS[b[2] % WORDS.length]}${num}`;
 }
 
-let cached: { seed: string; value: Canaries } | undefined;
-export async function deriveCanaries(seed: string): Promise<Canaries> {
-  if (cached?.seed === seed) return cached.value;
+let cached: { key: string; value: Canaries } | undefined;
+/**
+ * `fixedPassword` (the DECOY_PASSWORD Worker secret) lets the owner choose the admin password; it is kept out of git.
+ * Without it a realistic password is derived from the seed.
+ */
+export async function deriveCanaries(seed: string, fixedPassword?: string): Promise<Canaries> {
+  const key = `${seed}|${fixedPassword ?? ''}`;
+  if (cached?.key === key) return cached.value;
   const dbPassword = await alnum(seed, 'db', 24);
   const jwtBytes = await stream(seed, 'jwt', 32);
   const value: Canaries = {
     user: 'admin@abdullh.tech',
-    passwords: {
-      [CANARY_ENV]: await password(seed, 'pw-env'),
-      [CANARY_PASSWORDS]: await password(seed, 'pw-passwords'),
-      [CANARY_BACKUP]: await password(seed, 'pw-backup'),
-    },
+    password: fixedPassword || (await password(seed, 'pw-admin')),
     apiKey: `re_${await alnum(seed, 'api-a', 8)}_${await alnum(seed, 'api-b', 24)}`,
     dbPassword,
     dbUrl: `postgresql://portfolio_app:${dbPassword}@pg-primary.internal.abdullh.tech:5432/portfolio`,
-    awsKeyId: 'AKIA' + pick(B32, await stream(seed, 'awsid', 16)),
-    awsSecret: await alnum(seed, 'awssecret', 40),
     jwtSecret: btoa(String.fromCharCode(...jwtBytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''),
   };
-  cached = { seed, value };
+  cached = { key, value };
   return value;
 }
 
-/** Which planted credential (if any) does this password match? */
+/** Is this the planted admin password? */
 export function canaryForPassword(c: Canaries, pass: string): string | null {
-  for (const [id, pw] of Object.entries(c.passwords)) if (pw === pass) return id;
-  return null;
+  return pass === c.password ? CANARY_CREDS : null;
 }
