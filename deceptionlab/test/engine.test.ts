@@ -120,6 +120,8 @@ describe('traps', () => {
     const pw = await run('GET', '/passwords.env');
     expect(pw.hit.detail).toMatchObject({ planted: 'C2-passwords' });
     const txt = await pw.hit.res.text();
+    expect(txt).toContain('first deploy only');
+    expect(txt).toContain('DO NOT COMMIT THIS FILE');
     expect(txt).toContain(pw.c.user);
     expect(txt).toContain(pw.c.passwords['C2-passwords']);
     expect(txt).not.toContain(pw.c.passwords['C1-env']);

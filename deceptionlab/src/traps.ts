@@ -86,7 +86,9 @@ function credsFor(path: string, c: Canaries): string {
     return `[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n[remote "origin"]\n\turl = git@github.com:vAbdullh/portfolio.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n[branch "main"]\n\tremote = origin\n\tmerge = refs/heads/main\n`;
   if (path === '/passwords.env')
     return [
-      '# admin panel bootstrap',
+      '# Initial admin credentials - used for the first deploy only.',
+      '# Change the password after the first login. DO NOT COMMIT THIS FILE.',
+      '',
       `ADMIN_EMAIL=${c.user}`,
       `ADMIN_PASSWORD=${c.passwords[CANARY_PASSWORDS]}`,
       '',
