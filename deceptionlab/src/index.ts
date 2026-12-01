@@ -1,0 +1,71 @@
+import { Hono } from 'hono';
+import { DASHBOARD_HTML } from './dashboard';
+import { KIND_META } from './engine';
+import { flushPending, syncIncident } from './github';
+import { publicStats } from './stats';
+import { purgeOldEvents, recordEvent } from './store';
+import { deriveCanaries, handleTrap } from './traps';
+import type { Env } from './types';
+import { clean, hmacHex } from './util';
+
+const app = new Hono<{ Bindings: Env }>();
+const MAX_BODY = 4096;
+
+// Public, sanitized dashboard (not recorded as honeypot traffic).
+app.get('/lab', (c) =>
+  c.html(DASHBOARD_HTML, 200, {
+    'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'",
+  }),
+);
+app.get('/lab/stats.json', async (c) =>
+  c.json(await publicStats(c.env), 200, { 'cache-control': 'public, max-age=60' }),
+);
+
+// Everything else is a decoy: respond, then record + correlate + sync off the request path.
+app.all('*', async (c) => {
+  const req = c.req.raw;
+  const url = new URL(req.url);
+  const ip = req.headers.get('cf-connecting-ip') ?? 'unknown';
+  const now = Date.now();
+
+  const actor = await hmacHex(c.env.IP_SALT, ip);
+  const canaries = await deriveCanaries(c.env.CANARY_SEED);
+  const sessionToken = await hmacHex(c.env.CANARY_SEED, `session:${actor}`, 16);
+
+  let body = '';
+  if (req.method === 'POST') body = (await req.text()).slice(0, MAX_BODY);
+
+  const hit = handleTrap({ method: req.method, path: url.pathname, headers: req.headers, body, canaries, sessionToken });
+
+  const cf = (req as Request & { cf?: { country?: string; asn?: number } }).cf;
+  c.executionCtx.waitUntil(
+    (async () => {
+      try {
+        const id = await recordEvent(c.env, {
+          now,
+          actor,
+          ip: clean(ip, 64),
+          method: req.method,
+          path: clean(url.pathname, 200),
+          query: clean(url.search, 200),
+          ua: clean(req.headers.get('user-agent'), 200),
+          country: cf?.country ?? null,
+          asn: cf?.asn ? String(cf.asn) : null,
+          kind: hit.kind,
+          detail: hit.detail,
+        });
+        if (KIND_META[hit.kind].stage > 0) await syncIncident(c.env, id, now);
+      } catch (err) {
+        console.error('record failed', err);
+      }
+    })(),
+  );
+  return hit.res;
+});
+
+export default {
+  fetch: app.fetch,
+  async scheduled(_evt: ScheduledController, env: Env, ctx: ExecutionContext) {
+    ctx.waitUntil(Promise.all([flushPending(env), purgeOldEvents(env, Date.now())]));
+  },
+} satisfies ExportedHandler<Env>;

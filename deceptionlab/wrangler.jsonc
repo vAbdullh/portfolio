@@ -1,0 +1,29 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "deceptionlab",
+  "main": "src/index.ts",
+  "compatibility_date": "2025-11-01",
+  "workers_dev": false,
+
+  // Isolated deception service on its own subdomain (zone abdullh.tech is already on Cloudflare).
+  "routes": [{ "pattern": "trap.abdullh.tech", "custom_domain": true }],
+
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "deceptionlab",
+      "database_id": "REPLACE_WITH_D1_DATABASE_ID",
+      "migrations_dir": "migrations"
+    }
+  ],
+
+  // Flush pending GitHub updates, close stale incidents, purge old raw events.
+  "triggers": { "crons": ["*/5 * * * *"] },
+
+  "vars": {
+    "GITHUB_REPO": "vAbdullh/deceptionlab-incidents",
+    "ISSUE_MIN_SCORE": "5",
+    "RETENTION_DAYS": "90"
+  }
+  // Secrets (never commit): IP_SALT, CANARY_SEED, GITHUB_TOKEN  -> `wrangler secret put <NAME>`
+}
