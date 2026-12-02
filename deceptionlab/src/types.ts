@@ -1,7 +1,6 @@
 export interface Env {
   DB: D1Database;
   PORTFOLIO?: Fetcher; // service binding to the real portfolio Worker; non-trap requests pass through to it
-  NOINDEX_ALL?: string; // "1": also mark passed-through portfolio pages noindex (use on the trap subdomain)
   IP_SALT: string;
   CANARY_SEED: string;
   TURNSTILE_SECRET?: string; // secret: Cloudflare Turnstile secret key; without it the Turnstile check is skipped
