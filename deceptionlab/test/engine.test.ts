@@ -3,6 +3,7 @@ import { BEGIN, END, classify, inferObjective, issueEligible, mergeBody, renderI
 import { actionFor, deriveCanaries, handleTrap, isTrapPath, type TrapContext } from '../src/traps';
 import { MIN_DWELL_MS, checkGate, formToken } from '../src/gate';
 import { visibleWebhook } from '../src/webhook';
+import { shouldReopen, syncIncident } from '../src/github';
 import { preCookieValue, sessionCookieValue, verifyPre, verifySession } from '../src/session';
 import { hmacHex, mdCode, normalizePath } from '../src/util';
 
@@ -537,5 +538,61 @@ describe('homework links under the message', () => {
   it('links appear with or without the webhook', async () => {
     expect(await result('https://discord.com/api/webhooks/1/abc')).toContain('portswigger.net/web-security');
     expect(await result()).toContain('portswigger.net/web-security');
+  });
+});
+
+describe('reopening closed issues on new activity', () => {
+  const T = Date.parse('2026-12-02T00:00:00Z');
+  const closed = (closedAtMs: number) => ({ state: 'closed', closed_at: new Date(closedAtMs).toISOString() });
+
+  it('reopens only an active incident with activity newer than the close', () => {
+    expect(shouldReopen(closed(T), { status: 'active', last_seen: T + 5000 })).toBe(true);
+    expect(shouldReopen(closed(T), { status: 'active', last_seen: T - 5000 })).toBe(false); // no news since it was closed
+    expect(shouldReopen(closed(T), { status: 'ended', last_seen: T + 5000 })).toBe(false); // routine "ended" update
+    expect(shouldReopen({ state: 'open' }, { status: 'active', last_seen: T + 5000 })).toBe(false);
+    expect(shouldReopen({ state: 'closed' }, { status: 'active', last_seen: T + 5000 })).toBe(false); // no close time: do nothing
+  });
+
+  // A tiny fake D1 + GitHub, enough to drive syncIncident's update path.
+  const run = async (issue: Record<string, unknown>, inc: Record<string, unknown>) => {
+    const calls: { method: string; path: string; body: any }[] = [];
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async (url: string, init: RequestInit) => {
+      const path = String(url).replace('https://gh.test/repos/o/r', '');
+      calls.push({ method: String(init.method), path, body: init.body ? JSON.parse(String(init.body)) : undefined });
+      if (init.method === 'GET') return new Response(JSON.stringify({ body: '', labels: [], ...issue }), { status: 200 });
+      return new Response('{}', { status: 200 });
+    }) as typeof fetch;
+    const row = { id: 7, actor: 'a'.repeat(32), first_seen: T - 1000, last_seen: T + 5000, score: 20, severity: 'HIGH', classification: 'x',
+      kinds: 'file_discovery,backup_discovery', event_count: 3, country: 'SA', asn: '1', ua: 'u', status: 'active', issue_number: 28,
+      issue_severity: 'HIGH', synced_at: null, dirty: 1, ...inc };
+    const stmt = (sql: string) => ({
+      bind: () => stmt(sql),
+      first: async () => row,
+      run: async () => ({ meta: { changes: 1 } }),
+      all: async () => ({ results: [] }),
+    });
+    const db = { prepare: (sql: string) => stmt(sql), batch: async () => [{ results: [] }, { results: [] }] } as any;
+    try {
+      await syncIncident({ DB: db, GITHUB_TOKEN: 't', GITHUB_REPO: 'o/r', GITHUB_API: 'https://gh.test' } as any, 7, T + 10_000);
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+    return calls;
+  };
+
+  it('a closed issue with new activity is reopened and gets a comment', async () => {
+    const calls = await run(closed(T), {});
+    const patch = calls.find((c) => c.method === 'PATCH')!;
+    expect(patch.body).toMatchObject({ state: 'open', state_reason: 'reopened' });
+    expect(calls.some((c) => c.method === 'POST' && c.path === '/issues/28/comments' && /Reopened/.test(c.body.body))).toBe(true);
+  });
+  it('an open issue, a quiet closed issue and an ended incident are updated without touching their state', async () => {
+    for (const [issue, inc] of [[{ state: 'open' }, {}], [closed(T + 60_000), {}], [closed(T), { status: 'ended' }]] as const) {
+      const calls = await run(issue as any, inc as any);
+      const patch = calls.find((c) => c.method === 'PATCH')!;
+      expect(patch.body.state).toBeUndefined();
+      expect(calls.some((c) => c.path === '/issues/28/comments' && /Reopened/.test(c.body?.body ?? ''))).toBe(false);
+    }
   });
 });

@@ -75,6 +75,13 @@ async function claim(env: Env, id: number, now: number, cond: string): Promise<b
   return r.meta.changes === 1;
 }
 
+/** A closed issue is reopened only for an ACTIVE incident whose last activity is newer than the moment it was closed. */
+export function shouldReopen(issue: { state?: string; closed_at?: string | null }, inc: Pick<IncidentRow, 'status' | 'last_seen'>): boolean {
+  if (issue.state !== 'closed' || inc.status !== 'active') return false;
+  const closedAt = issue.closed_at ? Date.parse(issue.closed_at) : NaN;
+  return Number.isFinite(closedAt) && closedAt < inc.last_seen;
+}
+
 /** Create the incident's GitHub issue, or update the existing one. Never creates duplicates. */
 export async function syncIncident(env: Env, id: number, now = Date.now()): Promise<void> {
   if (!env.GITHUB_TOKEN) return;
@@ -114,13 +121,23 @@ export async function syncIncident(env: Env, id: number, now = Date.now()): Prom
     const n = inc.issue_number!;
     const cur = await gh(env, 'GET', `/issues/${n}`);
     if (!cur.ok) throw new Error(`issue read failed: ${cur.status}`);
-    const curIssue = (await cur.json()) as { body: string | null; labels?: { name: string }[] };
+    const curIssue = (await cur.json()) as {
+      body: string | null;
+      labels?: { name: string }[];
+      state?: string;
+      closed_at?: string | null;
+    };
     const existing = curIssue.body;
+    // Closing an issue means "triaged", not "ignore this source": if it is still active and has new activity since
+    // the issue was closed, reopen it. The routine "ended" update (no new activity) never reopens.
+    const reopen = shouldReopen(curIssue, inc);
     const res = await gh(env, 'PATCH', `/issues/${n}`, {
       title: issueTitle(inc),
       body: mergeBody(existing, section),
+      ...(reopen ? { state: 'open', state_reason: 'reopened' } : {}),
     });
     if (!res.ok) throw new Error(`issue update failed: ${res.status}`);
+    if (reopen) await gh(env, 'POST', `/issues/${n}/comments`, { body: 'Reopened: new activity from this source after the issue was closed.' });
 
     if (containRecommended(inc) && !curIssue.labels?.some((l) => l.name === CONTAIN_LABEL)) {
       await gh(env, 'POST', `/issues/${n}/labels`, { labels: [CONTAIN_LABEL] });

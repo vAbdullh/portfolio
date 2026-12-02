@@ -47,6 +47,10 @@ click/dwell gate, and a typed confirmation (`REVEAL SECRETS`, case-insensitive).
 you directly. It is deliberately public: use a webhook on a muted channel in a throwaway server, and expect spam. Anything that does not look
 like a Discord webhook URL is never echoed. Nothing is relayed or stored by the Worker, so there is no per-visitor attribution for these messages.
 
+**Closing an issue does not silence a source.** An incident lasts 6 hours after its last activity, so a source that is still active keeps
+updating its issue. If that issue was closed and the source has done something *after* the close, the issue is reopened with a comment.
+The routine "ended" update (no new activity) never reopens it.
+
 **Containment is tag-only.** When a canary credential was used *and* the source attempted an operation in the
 fake admin, the issue gets the `contain-recommended` label. Nothing is blocked automatically.
 
