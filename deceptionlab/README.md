@@ -47,6 +47,10 @@ click/dwell gate, and a typed confirmation (`REVEAL SECRETS`, case-insensitive).
 you directly. It is deliberately public: use a webhook on a muted channel in a throwaway server, and expect spam. Anything that does not look
 like a Discord webhook URL is never echoed. Nothing is relayed or stored by the Worker, so there is no per-visitor attribution for these messages.
 
+**Closing an issue does not silence a source.** An incident lasts 6 hours after its last activity, so a source that is still active keeps
+updating its issue. If that issue was closed and the source has done something *after* the close, the issue is reopened with a comment.
+The routine "ended" update (no new activity) never reopens it.
+
 **Containment is tag-only.** When a canary credential was used *and* the source attempted an operation in the
 fake admin, the issue gets the `contain-recommended` label. Nothing is blocked automatically.
 
@@ -58,15 +62,12 @@ purges raw events after `RETENTION_DAYS`.
 
 There is no public dashboard: nothing about the honeypot is exposed on the site. Findings live only in the private incidents repo.
 Every trap response carries `X-Robots-Tag: noindex, nofollow, noarchive` (and decoy pages a robots meta tag).
-With `NOINDEX_ALL=1` (set on the trap subdomain) passed-through portfolio pages are noindex too, so the subdomain never
-competes with the real site in search results.
 
 ## Main domain
 `wrangler.jsonc` attaches Worker *routes* on `abdullh.tech` for the trap paths only: `/.env*`, `/backup.sql*`, `/.ssh/config*`,
 `/admin*`, `/api/*`. Every other path keeps going to the portfolio Worker (custom domain) and never touches this Worker, so the
 portfolio is unaffected and pays no extra requests. Anything a wildcard catches that is not a trap path is passed through to the
-portfolio. `trap.abdullh.tech` stays a Custom Domain on this Worker (it mirrors the portfolio, `noindex`); it is optional and can be
-removed once the main-domain routes are proven. Caveats: a future portfolio route under `/admin` or `/api` would be shadowed; and if
+portfolio. There is no separate subdomain: the honeypot lives only on `abdullh.tech`. Caveats: a future portfolio route under `/admin` or `/api` would be shadowed; and if
 Bot Fight Mode / managed WAF rules are on for the zone, scope a WAF *skip* rule to these paths only.
 
 ## Deploy
@@ -85,8 +86,8 @@ Bot Fight Mode / managed WAF rules are on for the zone, scope a WAF *skip* rule 
    npx wrangler secret put GITHUB_TOKEN
    npx wrangler deploy
    ```
-3. In the Cloudflare dashboard, disable Bot Fight Mode / managed WAF rules for `trap.abdullh.tech`
-   only, otherwise scanners are blocked before they reach the trap.
+3. If Bot Fight Mode / managed WAF rules are on for the zone, add a WAF *skip* rule scoped to the trap paths only, otherwise
+   scanners are blocked before they reach the trap.
 
 ## Develop
 ```

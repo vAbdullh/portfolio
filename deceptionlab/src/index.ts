@@ -21,11 +21,7 @@ app.all('*', async (c) => {
   // Not a trap path: this is the real portfolio. Pass it straight through (not recorded, not scored).
   if (!isTrapPath(url.pathname)) {
     if (!c.env.PORTFOLIO) return new Response('Not Found', { status: 404 });
-    const res = await c.env.PORTFOLIO.fetch(req);
-    if (c.env.NOINDEX_ALL !== '1') return res;
-    const out = new Response(res.body, res);
-    out.headers.set('x-robots-tag', NOINDEX);
-    return out;
+    return c.env.PORTFOLIO.fetch(req);
   }
   const ip = req.headers.get('cf-connecting-ip') ?? 'unknown';
   const now = Date.now();

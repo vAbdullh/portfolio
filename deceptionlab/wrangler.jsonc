@@ -5,10 +5,7 @@
   "compatibility_date": "2025-11-01",
   "workers_dev": false,
 
-  // Isolated deception service on its own subdomain (zone abdullh.tech is already on Cloudflare).
   "routes": [
-    { "pattern": "trap.abdullh.tech", "custom_domain": true },
-
     // The main domain: ONLY trap paths reach this Worker; every other path is served by the portfolio as before.
     // (Anything else matched by a wildcard below is passed straight through to the portfolio by the Worker.)
     { "pattern": "abdullh.tech/.env*", "zone_name": "abdullh.tech" },
@@ -37,7 +34,6 @@
     "GITHUB_REPO": "vAbdullh/deceptionlab-incidents",
     "ISSUE_MIN_SCORE": "5",
     "RETENTION_DAYS": "90",
-    "NOINDEX_ALL": "1",
     "TURNSTILE_SITE_KEY": "0x4AAAAAAGbzmiEZyo0sXNVB"
   }
   // Secrets (never commit): IP_SALT, CANARY_SEED, GITHUB_TOKEN  -> `wrangler secret put <NAME>`
