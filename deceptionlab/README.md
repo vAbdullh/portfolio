@@ -61,11 +61,13 @@ Every trap response carries `X-Robots-Tag: noindex, nofollow, noarchive` (and de
 With `NOINDEX_ALL=1` (set on the trap subdomain) passed-through portfolio pages are noindex too, so the subdomain never
 competes with the real site in search results.
 
-## Moving to the main domain
-On `abdullh.tech` only trap paths should reach this Worker: attach Worker *routes* for the trap paths
-(`abdullh.tech/.env`, `/backup.sql`, `/.ssh/config`, `/admin`, `/admin/*`, `/api/*`)
-and set `NOINDEX_ALL` to `0`. Everything else keeps going to the portfolio Worker untouched. Verify route precedence against the
-existing Custom Domain on one path first, and scope any WAF exception to those paths only.
+## Main domain
+`wrangler.jsonc` attaches Worker *routes* on `abdullh.tech` for the trap paths only: `/.env*`, `/backup.sql*`, `/.ssh/config*`,
+`/admin*`, `/api/*`. Every other path keeps going to the portfolio Worker (custom domain) and never touches this Worker, so the
+portfolio is unaffected and pays no extra requests. Anything a wildcard catches that is not a trap path is passed through to the
+portfolio. `trap.abdullh.tech` stays a Custom Domain on this Worker (it mirrors the portfolio, `noindex`); it is optional and can be
+removed once the main-domain routes are proven. Caveats: a future portfolio route under `/admin` or `/api` would be shadowed; and if
+Bot Fight Mode / managed WAF rules are on for the zone, scope a WAF *skip* rule to these paths only.
 
 ## Deploy
 1. Create a **private** repo `vAbdullh/deceptionlab-incidents` and a fine-grained token with
