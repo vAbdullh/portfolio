@@ -1,0 +1,5 @@
+# Security contact for abdullh.tech (RFC 9116)
+Contact: https://www.linkedin.com/in/abdullah-alhalawani/
+Expires: 2027-11-30T23:59:59.000Z
+Preferred-Languages: en, ar
+Canonical: https://abdullh.tech/security.txt
