@@ -16,20 +16,31 @@ import Tags from "@/components/Tags";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 
-// One of these is picked at random on each page load.
+// Starts on a random one, then moves through the list in order.
 const GIFS = [
   "https://media4.giphy.com/media/v1.Y2lkPTc5MGI3NjExZzd2Z2Z0a2JncjE0OHR3M3Ruc3g0MmF2YzhqeW10eWxnZGFpeDZiaiZlcD12MV9pbnRlcm5hbF9naWZfYnlfaWQmY3Q9Zw/3o85xsz5nqVjzphbZC/giphy.gif",
   "https://media2.giphy.com/media/v1.Y2lkPTc5MGI3NjExODF5Y3hueWNnbTUyeHl2OWp4N2I1eGR2ZXUxOWRyNjhvaGpleDRuMyZlcD12MV9pbnRlcm5hbF9naWZfYnlfaWQmY3Q9Zw/pY8jLmZw0ElqvVeRH4/giphy.gif",
   "https://media4.giphy.com/media/v1.Y2lkPTc5MGI3NjExcDdidTNxMm4yMmM4czNzd3hrOHhubGVpaDFjdmlqajVoeGN3dHJsdCZlcD12MV9pbnRlcm5hbF9naWZfYnlfaWQmY3Q9Zw/lzz3B3xLZluuY/giphy.gif",
   "https://media4.giphy.com/media/v1.Y2lkPTc5MGI3NjExcXZ6NmtuMmxhNGtzMzJhMjZrN3RhbzlybDRjeHE1MXV1Zjlvc3VhbCZlcD12MV9pbnRlcm5hbF9naWZfYnlfaWQmY3Q9Zw/y5OffROvBod0s/giphy.gif",
   "https://media2.giphy.com/media/v1.Y2lkPTc5MGI3NjExcXdkZ2ZvMGZrdDRwMmZvMnk1Y2hpMmNhNGhnb2J4c2E5eXE5cWF1aCZlcD12MV9pbnRlcm5hbF9naWZfYnlfaWQmY3Q9Zw/T5nP7Nwu5FzMc/giphy.gif",
+  "https://media1.giphy.com/media/v1.Y2lkPTc5MGI3NjExODg3NGVzZHU0ZHRnZnk0MXJlOWthMHAyajliMzN0MHpxbm04NjM3biZlcD12MV9pbnRlcm5hbF9naWZfYnlfaWQmY3Q9Zw/h3IFBtetcAEIQaaF1v/giphy.gif",
+  "https://media0.giphy.com/media/v1.Y2lkPTc5MGI3NjExdWJraDVqZ21yNnY0OWFoOWF3MG5uZzI1bncwZHIybmJtYmMxZjZkNiZlcD12MV9naWZzX3JlbGF0ZWQmY3Q9Zw/ZgxzbJ5tNy7rW/giphy.webp",
+  "https://media0.giphy.com/media/v1.Y2lkPTc5MGI3NjExN2NsM2dwbXV1aTE2aTA0dGp1bHo0eTMzeHZhdG9vaTB5ZDh0cDlvbSZlcD12MV9pbnRlcm5hbF9naWZfYnlfaWQmY3Q9Zw/d9ZYmoL86uJPwoP1pu/giphy.gif",
 ];
 
 export default function PortfolioGrid() {
-  // Picked after mount, so the server and browser render the same HTML first.
-  const [gif, setGif] = useState(null);
+  // The start is picked after mount, so the server and browser render the same HTML first.
+  const [gifIndex, setGifIndex] = useState(null);
   useEffect(() => {
-    setGif(GIFS[Math.floor(Math.random() * GIFS.length)]);
+    setGifIndex(Math.floor(Math.random() * GIFS.length));
+    // Download all of them up front, so a switch does not show an empty card.
+    GIFS.forEach((src) => {
+      new window.Image().src = src;
+    });
+    const timer = setInterval(() => {
+      setGifIndex((prev) => (prev + 1) % GIFS.length);
+    }, 3000);
+    return () => clearInterval(timer);
   }, []);
 
   const SKILLS = [
@@ -117,9 +128,9 @@ export default function PortfolioGrid() {
 
       {/* GIF — sm:order-2  lg:order-2  (hidden on xs) */}
       <Container className="order-2 lg:order-2 overflow-hidden p-0 hidden sm:inline-block entry-card-3">
-        {gif && (
+        {gifIndex !== null && (
           <img
-            src={gif}
+            src={GIFS[gifIndex]}
             alt="Animated GIF"
             className="w-full h-full object-cover pointer-events-none opacity-80 hover:opacity-100 transition-opacity duration-300"
           />
