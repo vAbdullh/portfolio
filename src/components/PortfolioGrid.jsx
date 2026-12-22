@@ -68,7 +68,7 @@ export default function PortfolioGrid() {
     { name: "Agentic AI", icon: <FaRobot className="text-primary w-4 h-4" /> }
   ];
   const COURSES = [
-    { name: "AWS Certified Cloud Practitioner", company: "Amazon Web Services", year: "2026", link: "https://www.credly.com/badges/4f72d9df-e153-458d-b482-335e9ff80a58/", icon: <FaAws className="text-white w-7 h-7" /> },
+    { name: "AWS Certified Cloud Practitioner", company: "Amazon Web Services", year: "2026", link: "https://www.credly.com/badges/4f72d9df-e153-458d-b482-335e9ff80a58/", logo: "/logos/aws.png" },
     { name: "Cybersecurity Specialization", company: "KAUST", year: "2026", logo: "/logos/kaust.png" },
     { name: "Agile Project Management", company: "Google", year: "2026", logo: "/logos/google.png", link: "https://www.coursera.org/account/accomplishments/verify/25QWI8ENHOX0" }
   ];
