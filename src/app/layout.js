@@ -13,7 +13,7 @@ const geistMono = Geist_Mono({
 
 export const metadata = {
   title: "Abdullah | Portfolio",
-  description: "Software Engineer & Fullstack Web Developer Portfolio",
+  description: "Abdullah Alhalawani - Database Engineer, Backend Developer and Software Engineer in Jeddah",
 };
 
 export default function RootLayout({ children }) {
