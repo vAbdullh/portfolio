@@ -74,7 +74,7 @@ export default function PortfolioGrid() {
   ];
   const EXPERIENCES = [
     {
-      role: "Database Engineer",
+      role: "Database & Software Engineer",
       company: "Purein - Full time",
       date: "10/2026 - Present",
       tech: ["PostgreSQL", "NestJS", "Claude Code", "Docker"]
@@ -92,8 +92,8 @@ export default function PortfolioGrid() {
       tech: ["NestJS", "Jira", "Bitbucket", "Zoho"]
     },
     {
-      role: "Team Leader & Frontend Dev",
-      company: "Baserakt - Intern",
+      role: "Web Development Team Lead",
+      company: "BASERATK - Intern",
       date: "07/2024 - 11/2025",
       tech: ["React.js", "FastAPI", "Tailwind", "ClickUp"]
     },

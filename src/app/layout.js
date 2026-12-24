@@ -11,9 +11,17 @@ const geistMono = Geist_Mono({
   subsets: ["latin"],
 });
 
+const title = "Abdullah | Portfolio";
+const description = "Abdullah Alhalawani - Database & Software Engineer and Backend Developer in Jeddah";
+const image = { url: "/og.png", width: 480, height: 250, alt: "Abdullah Alhalawani - abdullh.tech" };
+
 export const metadata = {
-  title: "Abdullah | Portfolio",
-  description: "Abdullah Alhalawani - Database Engineer, Backend Developer and Software Engineer in Jeddah",
+  // Link previews need a full image address; this is what "/og.png" is added to.
+  metadataBase: new URL("https://abdullh.tech"),
+  title,
+  description,
+  openGraph: { title, description, url: "/", siteName: "abdullh.tech", type: "website", images: [image] },
+  twitter: { card: "summary_large_image", title, description, images: [image] },
 };
 
 export default function RootLayout({ children }) {
